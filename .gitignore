@@ -1,0 +1,10 @@
+# Xcode per-user state (window layout, breakpoints, scheme selection)
+xcuserdata/
+*.xcuserstate
+
+# Build output
+build/
+DerivedData/
+
+# macOS
+.DS_Store
