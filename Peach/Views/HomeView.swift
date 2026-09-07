@@ -8,6 +8,7 @@ struct InteractiveHomeScreen: View {
     let togglePin: (UUID) -> Void
     let delete: (UUID) -> Void
     let move: (UUID, UUID) -> Void
+    var openSettings: () -> Void = { }
     var openRecentlyDeleted: () -> Void = { }
 
     private var pinnedMeetings: [Meeting] { meetings.filter(\.isPinned) }
@@ -21,15 +22,20 @@ struct InteractiveHomeScreen: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(MeetingPalette.beige)
+        .foregroundStyle(MeetingPalette.black)
         .toolbar(.hidden, for: .navigationBar)
     }
 
     private var homeHeader: some View {
         VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("MONDAY · LOCAL NOTES").font(.meetingLabel()).tracking(1.5)
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 5) {
+                Text("LOCAL RECORDINGS & NOTES").font(.meetingLabel()).tracking(1.5)
                 Text("Your meetings")
                     .font(.meetingDisplay(45)).fontWeight(.medium).tracking(-1.5)
+                }
+                Spacer(minLength: 8)
+                GlassIconButton(title: "Settings", systemImage: "gearshape", size: 44, action: openSettings)
             }
 
         }
@@ -40,7 +46,7 @@ struct InteractiveHomeScreen: View {
         if meetings.isEmpty {
             VStack(alignment: .leading, spacing: 16) {
                 RuleSectionHeader(index: "01", title: "No meetings yet")
-                Text("Use the plus button below to start a mock meeting. Its transcript will appear here when you finish.")
+                Text("Start a recording below. Your audio and notes will be saved on this device.")
                     .font(.meetingDisplay(25, relativeTo: .title2))
             }
             .interactiveRow(background: MeetingPalette.beige)

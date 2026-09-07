@@ -29,6 +29,7 @@ struct GlassIconButton: View {
         if #available(iOS 26, *) {
             button
                 .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
         } else {
             button
                 .buttonStyle(.bordered)
@@ -40,6 +41,7 @@ struct GlassIconButton: View {
         Button(title, systemImage: systemImage, action: action)
             .labelStyle(.iconOnly)
             .font(.body.bold())
+            .foregroundStyle(Color.primary)
             .frame(width: size, height: size)
     }
 }
@@ -142,6 +144,21 @@ struct EditorialHeader: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+}
+
+/// Quiet supporting copy under a section rule. Never a row: it explains, it does not act.
+struct SectionNote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.meetingLabel(13, relativeTo: .footnote))
+            .foregroundStyle(.secondary)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -305,6 +322,7 @@ struct ActionItemRow: View {
 struct TranscriptRow: View {
     let segment: TranscriptSegment
     var inverted = false
+    var textLineLimit: Int? = nil
 
     var body: some View {
         Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 4) {
@@ -320,6 +338,7 @@ struct TranscriptRow: View {
             GridRow {
                 Color.clear.frame(width: 36, height: 1)
                 Text(segment.text)
+                    .lineLimit(textLineLimit)
                     .font(.meetingDisplay(17, relativeTo: .body))
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)

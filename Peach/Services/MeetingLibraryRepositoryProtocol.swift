@@ -10,6 +10,14 @@ protocol MeetingLibraryRepositoryProtocol: AnyObject {
     func purgeExpiredMeetings()
     @discardableResult func undoLastOperation() -> Bool
 
+    @discardableResult func saveConversations(_ conversations: [MeetingConversation]) -> Bool
+    @discardableResult func commitAI(_ meeting: Meeting, expected: Meeting) -> Bool
+    @discardableResult func updateSection(id: UUID, edit: MeetingSectionEdit) -> Bool
+    @discardableResult func updateNotes(id: UUID, notes: String) -> Bool
+    @discardableResult func toggleActionItem(meetingID: UUID, itemID: UUID) -> Bool
+    @discardableResult func removeAttachment(id: UUID, from meetingID: UUID) -> Bool
+    @discardableResult func replaceLibrary(_ snapshot: MeetingLibrarySnapshot) -> Bool
+
     func insertMeeting(_ meeting: Meeting)
     @discardableResult func renameMeeting(id: UUID, title: String) -> Bool
     @discardableResult func togglePin(id: UUID) -> Bool

@@ -5,8 +5,8 @@ struct PeachInteractiveAppFlow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var viewModel: PeachAppViewModel
 
-    init(viewModel: PeachAppViewModel? = nil) {
-        _viewModel = State(initialValue: viewModel ?? PeachAppViewModel())
+    init(viewModel: PeachAppViewModel) {
+        _viewModel = State(initialValue: viewModel)
     }
 
     var body: some View {
@@ -44,8 +44,19 @@ struct PeachInteractiveAppFlow: View {
                 .zIndex(20)
             }
         }
+        .sheet(isPresented: $viewModel.isChatPresented) {
+            if let chat = viewModel.meetingChat { MeetingChatView(model: chat) { viewModel.isChatPresented = false } }
+        }
         .animation(.easeOut(duration: 0.22), value: router.isAssistantPresented)
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            viewModel.aiCoordinator?.pauseForMemoryPressure()
+        }
+        #endif
+        .task { await viewModel.aiCoordinator?.installer.check() }
         .onChange(of: scenePhase) {
+            viewModel.aiCoordinator?.foreground = scenePhase == .active
+            viewModel.checkpointRecording()
             if scenePhase == .active { viewModel.refreshRecoveryState() }
         }
     }
@@ -59,21 +70,18 @@ struct PeachInteractiveAppFlow: View {
                 }
 
                 if viewModel.activeRecording == nil {
-                    HomeAssistantComposer(
-                        conversation: viewModel.assistantConversation,
-                        showsRecordAction: true,
-                        openTyping: {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                router.presentAssistant(mode: .typing)
-                            }
-                        },
-                        openListening: {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                router.presentAssistant(mode: .listening)
-                            }
-                        },
-                        startRecording: viewModel.openRecording
-                    )
+                    GlassEffectContainer(spacing: 16) {
+                        HStack(spacing: 16) {
+                            Button("Ask Peach", systemImage: "sparkles") { viewModel.openChat() }
+                            Spacer(minLength: 8)
+                            Button("Record meeting", systemImage: "mic.fill", action: viewModel.openRecording)
+                        }
+                        .font(.meetingDisplay(17, relativeTo: .body))
+                        .foregroundStyle(Color.primary)
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.large)
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -95,11 +103,15 @@ struct PeachInteractiveAppFlow: View {
                 InteractiveRecordingScreen(
                     session: recording,
                     minimize: viewModel.minimizeRecording,
-                    finish: viewModel.finishRecording
+                    finish: viewModel.finishRecording,
+                    discard: viewModel.discardRecording,
+                    importFile: { await viewModel.importAttachment($0, into: nil) }
                 )
             } else {
                 InteractiveMissingRecordingScreen(returnHome: viewModel.router.returnHome)
             }
+        case .settings:
+            LocalSettingsView(viewModel: viewModel)
         case .recentlyDeleted:
             RecentlyDeletedView(
                 meetings: viewModel.recentlyDeleted,
@@ -191,6 +203,7 @@ struct PeachInteractiveAppFlow: View {
                 togglePin: viewModel.togglePin,
                 delete: viewModel.deleteMeeting,
                 move: viewModel.moveMeeting,
+                openSettings: { viewModel.router.path.append(.settings) },
                 openRecentlyDeleted: { viewModel.router.path.append(.recentlyDeleted) }
             )
         case .folders:
@@ -265,7 +278,17 @@ struct PeachInteractiveAppFlow: View {
                     if viewModel.meeting(id: id) == nil {
                         viewModel.router.goBack()
                     }
-                }
+                },
+                files: viewModel.localFiles,
+                recordingInProgress: viewModel.activeRecording?.isPaused == false,
+                saveNotes: { viewModel.updateNotes(id, $0) },
+                saveSection: { viewModel.updateSection(id, $0) },
+                aiCoordinator: viewModel.aiCoordinator,
+                acceptDraft: { viewModel.acceptAIDraft(id) },
+                askMeeting: { viewModel.openChat(scope: .meeting(id)) },
+                toggleAction: { viewModel.toggleActionItem(id, $0) },
+                importFile: { await viewModel.importAttachment($0, into: id) },
+                removeAttachment: { viewModel.removeAttachment($0, from: id) }
             )
         } else {
             InteractiveMissingMeetingScreen()

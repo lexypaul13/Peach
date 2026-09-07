@@ -9,7 +9,7 @@ struct MockActiveRecordingPill: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             Button(action: open) {
                 HStack(spacing: 12) {
-                    Image(systemName: session.isPaused ? "pause.fill" : "waveform")
+                    RecordingActivitySymbol(isPaused: session.isPaused)
                         .font(.body.bold())
                         .frame(width: 42, height: 42)
                         .background(MeetingPalette.brown, in: Circle())
@@ -52,9 +52,12 @@ struct InteractiveRecordingScreen: View {
     @Bindable var session: RecordingViewModel
     @State private var showAttachments = false
     @State private var confirmFinish = false
+    @State private var confirmDiscard = false
 
     let minimize: () -> Void
     let finish: (RecordingViewModel) -> Void
+    var discard: () -> Void = { }
+    var importFile: (URL) async -> String? = { _ in "Unavailable in preview." }
 
     var body: some View {
         ZStack {
@@ -99,7 +102,22 @@ struct InteractiveRecordingScreen: View {
                             .accessibilityLabel("Selected attachments")
                         }
 
+                        if session.elapsed() >= 3300 {
+                        Text("One-hour limit: this recording will stop and save at 60 minutes.").foregroundStyle(MeetingPalette.darkBrown)
+                    }
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        if session.elapsed(at: context.date) >= 3300 {
+                            Text("One-hour limit: recording stops and saves at 60 minutes.")
+                                .font(.callout).foregroundStyle(MeetingPalette.white)
+                        }
+                    }
+                    if let error = session.errorMessage {
+                            Text(error).foregroundStyle(MeetingPalette.darkBrown)
+                            Button("Retry save") { session.checkpoint() }
+                        }
                         RecordingNotesEditor(text: $session.notes)
+                        Button("Discard recording", role: .destructive) { confirmDiscard = true }
+                            .padding(.top, 16)
                     }
                     .padding(.horizontal, 22)
                     .padding(.top, 30)
@@ -125,7 +143,7 @@ struct InteractiveRecordingScreen: View {
             .padding(.bottom, 10)
         }
         .sheet(isPresented: $showAttachments) {
-            InteractiveMockAttachmentSheet(session: session)
+            LocalAttachmentPicker(importFile: importFile)
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(32)
@@ -136,11 +154,16 @@ struct InteractiveRecordingScreen: View {
             isPresented: $confirmFinish,
             titleVisibility: .visible
         ) {
-            Button("Save & Process") { finish(session) }
+            Button("Save meeting") { finish(session) }
             Button("Keep Recording", role: .cancel) { }
         } message: {
-            Text("Peach will create a simulated transcript, summary, and action items.")
+            Text("Your audio, notes, and attachments will be saved on this device.")
         }
+        .confirmationDialog("Discard this recording and its notes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard recording", role: .destructive, action: discard)
+            Button("Keep recording", role: .cancel) { }
+        }
+        .onDisappear { session.checkpoint() }
         .toolbar(.hidden, for: .navigationBar)
     }
 }
@@ -358,25 +381,24 @@ struct MockRecordingControlBar: View {
                     session.togglePause()
                 }
                 .labelStyle(.iconOnly)
+                .disabled(session.isStarting)
                 .font(.body.bold())
                 .frame(width: 50, height: 50)
                 .background(MeetingPalette.black, in: Circle())
                 .foregroundStyle(MeetingPalette.white)
 
                 HStack(spacing: 10) {
-                    HStack(alignment: .center, spacing: 2) {
-                        ForEach(0..<8, id: \.self) { index in
-                            Capsule()
-                                .frame(width: 2, height: session.isPaused ? 4 : CGFloat(6 + (index * 5) % 14))
-                        }
-                    }
-                    .frame(width: 32, height: 24)
-                    .accessibilityHidden(true)
+                    RecordingActivitySymbol(isPaused: session.isPaused)
+                        .frame(width: 24, height: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.isPaused ? "Recording paused" : "Recording")
+                            .font(.caption2)
 
                     Text(mockRecordingTime(session.elapsed(at: context.date)))
                         .font(.meetingDisplay(17, relativeTo: .body))
                         .fontWeight(.medium)
                         .monospacedDigit()
+                    }
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(session.isPaused ? "Recording paused" : "Recording elapsed time")
@@ -632,4 +654,20 @@ struct MockProcessingPlaceholder: View {
     MockProcessingPlaceholder(label: "Preparing your summary…")
         .padding()
         .background(MeetingPalette.beige)
+}
+
+/// A session activity cue, not an audio level meter.
+struct RecordingActivitySymbol: View {
+    let isPaused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
+
+    var body: some View {
+        Image(systemName: isPaused ? "pause.fill" : "waveform")
+            .symbolEffect(.pulse, options: .repeating, isActive: visible && !isPaused && !reduceMotion && scenePhase == .active)
+            .accessibilityHidden(true)
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+    }
 }

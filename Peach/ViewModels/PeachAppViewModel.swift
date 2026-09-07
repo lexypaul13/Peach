@@ -5,10 +5,16 @@ import Observation
 @Observable
 final class PeachAppViewModel {
     private(set) var library: MeetingLibrarySnapshot
-    private(set) var activeRecording: RecordingViewModel?
+    private(set) var activeRecording: RecordingViewModel? { didSet { aiCoordinator?.recording = activeRecording != nil; activeRecording?.onLimitReached = { [weak self] in if let self, let recording = self.activeRecording { self.finishRecording(recording) } } } }
+    var isChatPresented = false
+    private(set) var meetingChat: MeetingChatViewModel?
+    private(set) var aiCoordinator: MeetingAICoordinator?
     private(set) var processingPhases: [UUID: MeetingProcessingPhase] = [:]
     private(set) var operationError: String?
     private(set) var undoMessage: String?
+    let localStore: LocalLibraryStore?
+    let localFiles: LocalFileStore?
+    var isAIAvailable: Bool { localStore == nil }
     let router: AppRouter
     let assistantConversation: AssistantConversationViewModel
 
@@ -33,8 +39,12 @@ final class PeachAppViewModel {
         processor: any MeetingProcessingProtocol,
         dateProvider: any DateProviding,
         assistantService: (any MeetingAssistantServiceProtocol)? = nil,
-        router: AppRouter? = nil
+        router: AppRouter? = nil,
+        localStore: LocalLibraryStore? = nil,
+        localFiles: LocalFileStore? = nil
     ) {
+        self.localStore = localStore
+        self.localFiles = localFiles
         self.repository = repository
         self.processor = processor
         self.dateProvider = dateProvider
@@ -44,16 +54,35 @@ final class PeachAppViewModel {
             service: assistantService ?? MockMeetingAssistantService(),
             meetings: repository.snapshot.meetings
         )
+        if let localFiles {
+            do {
+                let installer = try AIModelInstaller(root: localFiles.root)
+                aiCoordinator = MeetingAICoordinator(installer: installer, repository: repository, files: localFiles) { [weak self] in self?.refreshLibrary() }
+            } catch { operationError = error.localizedDescription }
+        }
+        if let coordinator = aiCoordinator, let model = coordinator.chatModel, let localFiles {
+            let service = LocalMeetingChatService(index: MeetingChatIndex(url: localFiles.root.appendingPathComponent("ChatSearch/search.sqlite")), model: model)
+            meetingChat = MeetingChatViewModel(repository: repository, service: service, coordinator: coordinator) { [weak self] in self?.refreshLibrary() }
+        } else if localStore == nil {
+            meetingChat = MeetingChatViewModel(repository: repository, service: PreviewMeetingChatService()) { [weak self] in self?.refreshLibrary() }
+        }
     }
 
-    convenience init(dependencies: AppDependencies? = nil, router: AppRouter? = nil) {
-        let dependencies = dependencies ?? .live()
+    func openChat(scope: ChatScope = .allMeetings) {
+        guard let meetingChat else { operationError = "Chat could not start. Reopen Peach and try again."; return }
+        meetingChat.open(scope: scope)
+        isChatPresented = true
+    }
+
+    convenience init(dependencies: AppDependencies, router: AppRouter? = nil) {
         self.init(
             repository: dependencies.repository,
             processor: dependencies.processor,
             dateProvider: dependencies.dateProvider,
             assistantService: dependencies.assistantService,
-            router: router
+            router: router,
+            localStore: dependencies.localStore,
+            localFiles: dependencies.localFiles
         )
     }
 
@@ -79,7 +108,18 @@ final class PeachAppViewModel {
 
     func openRecording() {
         if activeRecording == nil {
-            activeRecording = RecordingViewModel(dateProvider: dateProvider)
+            if let localFiles, let localStore {
+                do {
+                    let audio = try LocalAudioRecorder(files: localFiles)
+                    let recording = RecordingViewModel(startsPaused: true, dateProvider: dateProvider,
+                                                       audio: audio, saveDraft: { try localStore.saveDraft($0) })
+                    guard recording.checkpoint() else { operationError = recording.errorMessage; return }
+                    activeRecording = recording
+                    recording.resume()
+                } catch { operationError = error.localizedDescription; return }
+            } else {
+                activeRecording = RecordingViewModel(dateProvider: dateProvider)
+            }
         }
         router.showRecording()
     }
@@ -91,6 +131,10 @@ final class PeachAppViewModel {
     func finishRecording(_ session: RecordingViewModel) {
         guard session.id == activeRecording?.id else { return }
 
+        if localStore != nil {
+            finishLocalRecording(session)
+            return
+        }
         let elapsed = session.elapsed(at: dateProvider.now)
         session.pause(at: dateProvider.now)
 
@@ -212,7 +256,140 @@ final class PeachAppViewModel {
 
     func refreshRecoveryState() {
         repository.purgeExpiredMeetings()
+        if repository.lastError != nil { reportMutationFailure() }
+        else { refreshLibrary() }
+    }
+
+    func recoverLocalDraft() throws {
+        guard let localStore, let localFiles, let draft = try localStore.loadDraft() else { return }
+        // A crash after committing a meeting but before clearing its draft must not duplicate it.
+        if library.meetings.contains(where: { $0.id == draft.id }) || library.recentlyDeleted.contains(where: { $0.id == draft.id }) {
+            try localStore.saveDraft(nil)
+            return
+        }
+        let audio = try LocalAudioRecorder(files: localFiles, existingFiles: draft.audioFileNames)
+        activeRecording = RecordingViewModel(id: draft.id, title: draft.title, notes: draft.notes,
+            attachments: draft.attachments, accumulatedDuration: audio.duration, startsPaused: true,
+            startedAt: draft.startedAt, dateProvider: dateProvider, audio: audio, saveDraft: { try localStore.saveDraft($0) })
+        operationError = audio.recoveryWarning ?? "An interrupted recording was recovered as a paused draft. Review it or resume recording."
+    }
+
+    private func finishLocalRecording(_ session: RecordingViewModel) {
+        guard let localStore else { return }
+        session.pause()
+        guard session.checkpoint() else { operationError = session.errorMessage; return }
+        let draft = session.draft
+        if !library.meetings.contains(where: { $0.id == draft.id }) {
+            let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            var meeting = Meeting(id: draft.id, title: title.isEmpty ? "Untitled meeting" : title,
+                date: "", duration: "", summary: "", personalNotes: draft.notes, isPinned: false,
+                attachments: draft.attachments, transcript: [], actionItems: [])
+            meeting.recordedAt = draft.startedAt; meeting.durationSeconds = draft.duration
+            meeting.audioFileNames = draft.audioFileNames
+            meeting.ai = MeetingAI()
+            repository.insertMeeting(meeting)
+            guard repository.lastError == nil else { reportMutationFailure(); return }
+            refreshLibrary()
+        }
+        do { try localStore.saveDraft(nil) }
+        catch { operationError = "The meeting is saved, but its draft could not be cleared. Tap Finish to retry. \(error.localizedDescription)"; return }
+        session.close()
+        activeRecording = nil
+        router.showMeeting(id: draft.id, replacingPath: true)
+    }
+    func discardRecording() {
+        guard let session = activeRecording else { return }
+        session.pause()
+        do {
+            try localStore?.saveDraft(nil)
+            let names = session.draft.referencedFileNames.subtracting(library.referencedFileNames)
+            session.close()
+            activeRecording = nil
+            router.returnHome()
+            try localFiles?.remove(names)
+        } catch { operationError = error.localizedDescription }
+    }
+    func checkpointRecording() { _ = activeRecording?.checkpoint() }
+
+    @discardableResult
+    func updateNotes(_ id: UUID, _ notes: String) -> String? {
+        guard repository.updateNotes(id: id, notes: notes) else { return failureMessage }
         refreshLibrary()
+        return nil
+    }
+    func acceptAIDraft(_ id: UUID) {
+        guard var meeting = library.meetings.first(where: { $0.id == id }), let result = meeting.ai?.pendingResult else { return }
+        let previous = meeting
+        meeting.summary = result.summary; meeting.actionItems = result.actions
+        meeting.ai?.decisions = result.decisions; meeting.ai?.pendingResult = nil
+        meeting.ai?.editedSections.subtract(["summary", "actions", "decisions"])
+        refreshLibrary(if: repository.commitAI(meeting, expected: previous))
+    }
+
+    func updateSection(_ id: UUID, _ edit: MeetingSectionEdit) -> String? {
+        guard repository.updateSection(id: id, edit: edit) else {
+            reportMutationFailure()
+            return operationError
+        }
+        refreshLibrary()
+        return nil
+    }
+    func toggleActionItem(_ meetingID: UUID, _ itemID: UUID) {
+        refreshLibrary(if: repository.toggleActionItem(meetingID: meetingID, itemID: itemID))
+    }
+    func removeAttachment(_ attachmentID: UUID, from meetingID: UUID) {
+        refreshLibrary(if: repository.removeAttachment(id: attachmentID, from: meetingID))
+    }
+    func importAttachment(_ url: URL, into meetingID: UUID?) async -> String? {
+        guard let localFiles else { return "File import is unavailable in previews." }
+        let recordingID = activeRecording?.id
+        do {
+            let name = try await LocalFileOperations.importFile(url, files: localFiles)
+            var attachment = MeetingAttachment(name: url.lastPathComponent, kind: url.pathExtension.uppercased(), symbol: "doc")
+            attachment.fileName = name
+            if let meetingID {
+                if !repository.addAttachment(attachment, to: meetingID) {
+                    try? localFiles.remove([name]); reportMutationFailure(); return operationError
+                }
+                refreshLibrary()
+            } else if let recording = activeRecording, recording.id == recordingID {
+                recording.toggleAttachment(attachment)
+                if let error = recording.errorMessage { return error }
+            } else { try localFiles.remove([name]); return "The recording has ended. Open a meeting to add this file." }
+            return nil
+        } catch { operationError = error.localizedDescription; return operationError }
+    }
+    func reportError(_ error: Error) { operationError = error.localizedDescription }
+    func cleanupUnusedFiles() async {
+        guard let localFiles else { return }
+        let keeping = library.referencedFileNames.union(activeRecording?.draft.referencedFileNames ?? [])
+        do { try await LocalFileOperations.cleanup(files: localFiles, keeping: keeping, cutoff: dateProvider.now.addingTimeInterval(-24 * 60 * 60)) }
+        catch { operationError = "Some unused files could not be cleaned up. \(error.localizedDescription)" }
+    }
+
+    func exportBackup() async throws -> URL {
+        guard let localFiles, activeRecording == nil else { throw BackupBusyError() }
+        return try await LocalFileOperations.exportBackup(library, files: localFiles)
+    }
+    func restoreBackup(_ url: URL) async throws {
+        guard let localFiles, activeRecording == nil else { throw BackupBusyError() }
+        let originalLibrary = library
+        let imported = try await LocalFileOperations.prepareBackup(url, files: localFiles)
+        guard activeRecording == nil, library == originalLibrary else {
+            try? localFiles.remove(imported.importedNames)
+            throw BackupBusyError()
+        }
+        meetingChat?.invalidateForRestore()
+        aiCoordinator?.reset()
+        guard repository.replaceLibrary(imported.snapshot) else {
+            try? localFiles.remove(imported.importedNames)
+            throw repository.lastError ?? .storageFailure("Try again.")
+        }
+        refreshLibrary()
+        repository.purgeExpiredMeetings()
+        if repository.lastError != nil { reportMutationFailure() }
+        else { refreshLibrary() }
+        router.returnHome()
     }
 
     func daysRemainingToRestore(_ id: UUID) -> Int {
@@ -247,9 +424,17 @@ final class PeachAppViewModel {
     }
 
     private func refreshLibrary() {
+        defer { aiCoordinator?.reconcile() }
+        let previousFiles = library.referencedFileNames
         library = repository.snapshot
+        if let localFiles {
+            let draftFiles = activeRecording?.draft.referencedFileNames ?? []
+            let removed = previousFiles.subtracting(library.referencedFileNames).subtracting(draftFiles)
+            do { try localFiles.remove(removed) }
+            catch { operationError = "The library was saved, but some unused files could not be removed. \(error.localizedDescription)" }
+        }
         assistantConversation.updateMeetings(library.meetings)
-        operationError = nil
+        meetingChat?.refresh()
         updateUndoPresentation()
         let activeIDs = Set(library.meetings.map(\.id))
         let recoverableIDs = activeIDs.union(library.recentlyDeleted.map(\.id))

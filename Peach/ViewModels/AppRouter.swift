@@ -9,6 +9,7 @@ enum PeachAppTab: Hashable {
 
 enum PeachAppRoute: Hashable {
     case record
+    case settings
     case recentlyDeleted
     case search
     case meeting(UUID)

@@ -42,11 +42,15 @@ struct InteractiveStandaloneSearchScreen: View {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass")
                     .accessibilityHidden(true)
-                TextField("Search saved transcripts", text: $viewModel.query)
+                TextField(
+                    "Search saved transcripts",
+                    text: $viewModel.query,
+                    prompt: Text("Search saved transcripts")
+                        .foregroundStyle(MeetingPalette.black.opacity(0.6))
+                )
                     .font(.meetingDisplay(17, relativeTo: .body))
                 if !viewModel.query.isEmpty {
-                    Button("Clear", systemImage: "xmark.circle.fill", action: viewModel.clear)
-                        .labelStyle(.iconOnly)
+                    GlassIconButton(title: "Clear", systemImage: "xmark", size: 44, action: viewModel.clear)
                 }
             }
             .padding(.horizontal, 18)
@@ -76,7 +80,7 @@ struct InteractiveStandaloneSearchScreen: View {
                             if let segment = meeting.transcript.first {
                                 Text("“\(segment.text)”")
                                     .font(.meetingDisplay(14, relativeTo: .body))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(MeetingPalette.black.opacity(0.65))
                                     .lineLimit(2)
                             }
                         }
@@ -93,6 +97,7 @@ struct InteractiveStandaloneSearchScreen: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(MeetingPalette.beige)
+        .foregroundStyle(MeetingPalette.black)
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: meetings) { _, meetings in
             viewModel.updateMeetings(meetings)

@@ -1,10 +1,11 @@
 import Foundation
 
-struct MeetingAttachment: Identifiable, Equatable, Sendable {
+nonisolated struct MeetingAttachment: Identifiable, Equatable, Sendable, Codable {
     let id: UUID
     var name: String
     var kind: String
     var symbol: String
+    var fileName: String? = nil
 
     init(id: UUID = UUID(), name: String, kind: String, symbol: String) {
         self.id = id
@@ -14,8 +15,10 @@ struct MeetingAttachment: Identifiable, Equatable, Sendable {
     }
 }
 
-struct TranscriptSegment: Identifiable, Equatable, Sendable {
+nonisolated struct TranscriptSegment: Identifiable, Equatable, Sendable, Codable {
     let id: UUID
+    var startSeconds: Double?
+    var endSeconds: Double?
     var speaker: String
     var timestamp: String
     var text: String
@@ -28,9 +31,11 @@ struct TranscriptSegment: Identifiable, Equatable, Sendable {
     }
 }
 
-struct MeetingActionItem: Identifiable, Equatable, Sendable {
+nonisolated struct MeetingActionItem: Identifiable, Equatable, Sendable, Codable {
     let id: UUID
     var title: String
+    var sourceIDs: [UUID]?
+    var deadline: String?
     var owner: String
     var isComplete: Bool
 
@@ -42,11 +47,24 @@ struct MeetingActionItem: Identifiable, Equatable, Sendable {
     }
 }
 
-struct Meeting: Identifiable, Equatable, Sendable {
+nonisolated struct Meeting: Identifiable, Equatable, Sendable, Codable {
     let id: UUID
     var title: String
-    var date: String
-    var duration: String
+    private var dateText: String
+    private var durationText: String
+    var ai: MeetingAI?
+    var recordedAt: Date? = nil
+    var durationSeconds: TimeInterval? = nil
+    var audioFileNames: [String] = []
+
+    var date: String {
+        get { recordedAt?.formatted(date: .abbreviated, time: .shortened) ?? dateText }
+        set { dateText = newValue }
+    }
+    var duration: String {
+        get { durationSeconds.map { mockRecordingTime($0) } ?? durationText }
+        set { durationText = newValue }
+    }
     var summary: String
     var personalNotes: String
     var isPinned: Bool
@@ -68,8 +86,8 @@ struct Meeting: Identifiable, Equatable, Sendable {
     ) {
         self.id = id
         self.title = title
-        self.date = date
-        self.duration = duration
+        self.dateText = date
+        self.durationText = duration
         self.summary = summary
         self.personalNotes = personalNotes
         self.isPinned = isPinned
@@ -79,13 +97,13 @@ struct Meeting: Identifiable, Equatable, Sendable {
     }
 }
 
-enum FolderAccent: Equatable, Sendable {
+nonisolated enum FolderAccent: Equatable, Sendable, Codable {
     case brown
     case beige
     case black
 }
 
-struct MeetingFolder: Identifiable, Equatable, Sendable {
+nonisolated struct MeetingFolder: Identifiable, Equatable, Sendable, Codable {
     let id: UUID
     var name: String
     var detail: String
@@ -104,7 +122,7 @@ struct MeetingFolder: Identifiable, Equatable, Sendable {
     }
 }
 
-enum MeetingProcessingPhase: Equatable, Sendable {
+nonisolated enum MeetingProcessingPhase: Equatable, Sendable, Codable {
     case transcribing
     case summarizing
     case extractingActions
@@ -142,12 +160,13 @@ enum MeetingProcessingPhase: Equatable, Sendable {
     var revealsActions: Bool { self == .complete }
 }
 
-struct MeetingLibrarySnapshot: Equatable, Sendable {
+nonisolated struct MeetingLibrarySnapshot: Equatable, Sendable, Codable {
     var meetings: [Meeting]
     var folders: [MeetingFolder]
     var folderContents: [UUID: Set<UUID>]
     var recentlyDeleted: [Meeting]
     var deletionMetadata: [UUID: MeetingDeletionMetadata] = [:]
+    var conversations: [MeetingConversation]? = nil
 
     func folderMeetingCount(id: UUID) -> Int {
         let activeIDs = Set(meetings.map(\.id))
@@ -166,7 +185,7 @@ struct MeetingLibrarySnapshot: Equatable, Sendable {
     )
 }
 
-func mockRecordingTime(_ duration: TimeInterval) -> String {
+nonisolated func mockRecordingTime(_ duration: TimeInterval) -> String {
     let totalSeconds = max(0, Int(duration.rounded(.down)))
     let hours = totalSeconds / 3_600
     let minutes = (totalSeconds % 3_600) / 60
@@ -179,23 +198,25 @@ func mockRecordingTime(_ duration: TimeInterval) -> String {
     return "\(minutes.formatted(.number.precision(.integerLength(2)))):\(seconds.formatted(.number.precision(.integerLength(2))))"
 }
 
-struct MeetingDeletionMetadata: Equatable, Sendable {
+nonisolated struct MeetingDeletionMetadata: Equatable, Sendable, Codable {
     var deletedAt: Date
     var originalFolderID: UUID?
 }
 
-struct LibraryUndoAction: Equatable, Sendable, Identifiable {
+nonisolated struct LibraryUndoAction: Equatable, Sendable, Codable, Identifiable {
     let id: UUID
     let message: String
     let expiresAt: Date
 }
 
-enum LibraryOperationError: Error, LocalizedError, Equatable, Sendable {
+nonisolated enum LibraryOperationError: Error, LocalizedError, Equatable, Sendable, Codable {
     case blankFolderName, duplicateFolderName, blankMeetingTitle, meetingNotFound, folderNotFound
     case duplicateMeeting, duplicateAttachment, membershipNotFound, undoUnavailable, undoConflict
+    case storageFailure(String)
 
     var errorDescription: String? {
         switch self {
+        case .storageFailure(let message): "Couldn’t save your changes. \(message)"
         case .blankFolderName: "Enter a folder name."
         case .duplicateFolderName: "A folder with that name already exists."
         case .blankMeetingTitle: "Enter a meeting title."
@@ -208,4 +229,33 @@ enum LibraryOperationError: Error, LocalizedError, Equatable, Sendable {
         case .undoConflict: "This action cannot be undone because the library has changed."
         }
     }
+}
+
+
+nonisolated struct RecordingDraft: Codable, Equatable, Sendable, Identifiable {
+    var id: UUID
+    var startedAt: Date
+    var title: String
+    var notes: String
+    var attachments: [MeetingAttachment]
+    var audioFileNames: [String]
+    var duration: TimeInterval
+}
+
+
+extension Meeting {
+    var exportText: String {
+        var sections = [title, "\(date) · \(duration)", "Notes\n" + personalNotes]
+        if !summary.isEmpty { sections.append("Summary\n" + summary) }
+        if !actionItems.isEmpty { sections.append("Action items\n" + actionItems.map { "[\($0.isComplete ? "x" : " ")] \($0.title) — \($0.owner)" }.joined(separator: "\n")) }
+        if !transcript.isEmpty { sections.append("Transcript\n" + transcript.map { "\($0.timestamp) \($0.speaker): \($0.text)" }.joined(separator: "\n")) }
+        return sections.joined(separator: "\n\n")
+    }
+}
+
+nonisolated enum MeetingSectionEdit {
+    case summary(String)
+    case actions([MeetingActionItem])
+    case transcript([TranscriptSegment])
+    case decisions([MeetingDecision])
 }

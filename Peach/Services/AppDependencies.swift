@@ -7,12 +7,30 @@ struct AppDependencies {
     let dateProvider: any DateProviding
     let assistantService: any MeetingAssistantServiceProtocol
 
-    static func live() -> AppDependencies {
-        AppDependencies(repository: InMemoryMeetingLibraryRepository(), processor: TimedMockMeetingProcessor(), dateProvider: SystemDateProvider(), assistantService: MockMeetingAssistantService())
+    var localStore: LocalLibraryStore? = nil
+    var localFiles: LocalFileStore? = nil
+
+    static func live() throws -> AppDependencies {
+        let files = try LocalFileStore.live()
+        let store = try LocalLibraryStore(url: files.root.appendingPathComponent("Library.store"))
+        let repository = InMemoryMeetingLibraryRepository(snapshot: try store.load(), save: store.save, saveConversations: store.saveConversations)
+        if let error = repository.lastError { throw error }
+        return AppDependencies(repository: repository, processor: UnavailableMeetingProcessor(),
+                               dateProvider: SystemDateProvider(), assistantService: UnavailableAIService(),
+                               localStore: store, localFiles: files)
     }
 
-    static func preview() -> AppDependencies {
-        let meetings = MeetingMockData.recentMeetings
+    static func preview(feedbackFixture: Bool = false) -> AppDependencies {
+        var meetings = MeetingMockData.recentMeetings
+        if feedbackFixture {
+            meetings[0].title = "Feedback test meeting"
+            meetings[0].summary = "A short summary for the transcript layout test."
+            meetings[0].personalNotes = ""
+            meetings[0].actionItems = []
+            meetings[0].transcript = (0..<40).map { index in
+                TranscriptSegment(speaker: "Speaker 1", timestamp: "00:\(String(format: "%02d", index))", text: "Passage \(index + 1). " + String(repeating: "We discussed the next steps and the meeting agenda. ", count: 8))
+            }
+        }
         let folders = MeetingMockData.folders
         let contents = Dictionary(uniqueKeysWithValues: folders.enumerated().map { index, folder in
             (folder.id, index < meetings.count ? Set([meetings[index].id]) : [])
