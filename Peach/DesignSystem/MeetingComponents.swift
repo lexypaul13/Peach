@@ -22,7 +22,7 @@ struct OutlinedIconButton: View {
 struct GlassIconButton: View {
     let title: LocalizedStringKey
     let systemImage: String
-    var size: CGFloat = 48
+    var size: CGFloat = 40
     let action: () -> Void
 
     var body: some View {
@@ -38,11 +38,13 @@ struct GlassIconButton: View {
     }
 
     private var button: some View {
-        Button(title, systemImage: systemImage, action: action)
-            .labelStyle(.iconOnly)
-            .font(.body.bold())
-            .foregroundStyle(Color.primary)
-            .frame(width: size, height: size)
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.title3.weight(.semibold))
+                .frame(width: size, height: size)
+        }
+        .foregroundStyle(Color.primary)
+        .accessibilityLabel(title)
     }
 }
 
@@ -68,13 +70,13 @@ struct GlassLabeledIconButton: View {
     private var icon: some View {
         if #available(iOS 26, *) {
             Image(systemName: systemImage)
-                .font(.body)
-                .frame(width: 44, height: 44)
+                .font(.title3)
+                .frame(width: 48, height: 48)
                 .glassEffect(.regular.interactive(), in: .circle)
         } else {
             Image(systemName: systemImage)
-                .font(.body)
-                .frame(width: 44, height: 44)
+                .font(.title3)
+                .frame(width: 48, height: 48)
                 .background(.ultraThinMaterial, in: Circle())
         }
     }
@@ -144,6 +146,41 @@ struct EditorialHeader: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+}
+
+/// Stands in for a navigation bar: a leading dismiss and an optional trailing cluster.
+struct ScreenIconBar<Trailing: View>: View {
+    let leadingSymbol: String
+    let leadingLabel: LocalizedStringKey
+    let leadingAction: () -> Void
+    let trailing: Trailing
+
+    init(leadingSymbol: String = "chevron.left",
+         leadingLabel: LocalizedStringKey = "Back",
+         leadingAction: @escaping () -> Void,
+         @ViewBuilder trailing: () -> Trailing) {
+        self.leadingSymbol = leadingSymbol
+        self.leadingLabel = leadingLabel
+        self.leadingAction = leadingAction
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            GlassIconButton(title: leadingLabel, systemImage: leadingSymbol, action: leadingAction)
+            Spacer(minLength: 8)
+            trailing
+        }
+    }
+}
+
+extension ScreenIconBar where Trailing == EmptyView {
+    init(leadingSymbol: String = "chevron.left",
+         leadingLabel: LocalizedStringKey = "Back",
+         leadingAction: @escaping () -> Void) {
+        self.init(leadingSymbol: leadingSymbol, leadingLabel: leadingLabel,
+                  leadingAction: leadingAction) { EmptyView() }
     }
 }
 

@@ -12,6 +12,8 @@
 		CCC000000000000000000002 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = BBB000000000000000000002 /* FluidAudio */; };
 		CCC000000000000000000003 /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = BBB000000000000000000003 /* Tokenizers */; };
 		CCC000000000000000000004 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = BBB000000000000000000004 /* MLX */; };
+		EBD000000000000000000001 /* MLXEmbedders in Frameworks */ = {isa = PBXBuildFile; productRef = EBD000000000000000000002 /* MLXEmbedders */; };
+		EBD000000000000000000003 /* Resources/MeetingEmbeddings in Resources */ = {isa = PBXBuildFile; fileRef = EBD000000000000000000004 /* Resources/MeetingEmbeddings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -35,6 +37,7 @@
 		4A1EDA8B3046216200D44417 /* Peach.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Peach.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A1EDA9A3046216300D44417 /* PeachTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PeachTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A1EDAA43046216300D44417 /* PeachUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PeachUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		EBD000000000000000000004 /* Resources/MeetingEmbeddings */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Resources/MeetingEmbeddings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -64,6 +67,7 @@
 				CCC000000000000000000002 /* FluidAudio in Frameworks */,
 				CCC000000000000000000003 /* Tokenizers in Frameworks */,
 				CCC000000000000000000004 /* MLX in Frameworks */,
+				EBD000000000000000000001 /* MLXEmbedders in Frameworks */,
 			);
 		};
 		4A1EDA973046216300D44417 /* Frameworks */ = {
@@ -83,6 +87,7 @@
 			isa = PBXGroup;
 			children = (
 				4A1EDA8D3046216200D44417 /* Peach */,
+				EBD000000000000000000004 /* Resources/MeetingEmbeddings */,
 				4A1EDA9D3046216300D44417 /* PeachTests */,
 				4A1EDAA73046216300D44417 /* PeachUITests */,
 				4A1EDA8C3046216200D44417 /* Products */,
@@ -122,6 +127,7 @@
 				BBB000000000000000000002 /* FluidAudio */,
 				BBB000000000000000000003 /* Tokenizers */,
 				BBB000000000000000000004 /* MLX */,
+				EBD000000000000000000002 /* MLXEmbedders */,
 			);
 			productName = Peach;
 			productReference = 4A1EDA8B3046216200D44417 /* Peach.app */;
@@ -224,6 +230,7 @@
 		4A1EDA893046216200D44417 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
+				EBD000000000000000000003 /* Resources/MeetingEmbeddings in Resources */,
 			);
 		};
 		4A1EDA983046216300D44417 /* Resources */ = {
@@ -687,6 +694,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = AAA000000000000000000004 /* XCRemoteSwiftPackageReference "mlx-swift" */;
 			productName = MLX;
+		};
+		EBD000000000000000000002 /* MLXEmbedders */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAA000000000000000000000 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */;
+			productName = MLXEmbedders;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

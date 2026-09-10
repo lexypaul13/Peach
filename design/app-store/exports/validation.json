@@ -1,0 +1,45 @@
+{
+  "locale": "en",
+  "device": "iPhone 17 Pro Max",
+  "simulator": "4270A22E-E05C-4445-AAF9-DD098CCCA246",
+  "screenshots": [
+    {
+      "file": "01-hero.png",
+      "width": 1320,
+      "height": 2868,
+      "mode": "RGB",
+      "sha256": "76a5c064cf008de4ee9a8a5ccb2da8fbe40a438e99d3e7f41ee3b916e46611cb"
+    },
+    {
+      "file": "02-device-bottom.png",
+      "width": 1320,
+      "height": 2868,
+      "mode": "RGB",
+      "sha256": "c4fdb7d3dd24fce896def6d7673b0da360274a3039afbadbe63b771e371dba19"
+    },
+    {
+      "file": "03-hero.png",
+      "width": 1320,
+      "height": 2868,
+      "mode": "RGB",
+      "sha256": "c1538021bb519a9fc45a2140b285a9abd90b76d219a2f69a385eccd6284fb44c"
+    },
+    {
+      "file": "04-device-bottom.png",
+      "width": 1320,
+      "height": 2868,
+      "mode": "RGB",
+      "sha256": "1bd6b088a7126ef1e4d399234cc8bc9676774df81de083c77b342f210694b37f"
+    },
+    {
+      "file": "05-no-device.png",
+      "width": 1320,
+      "height": 2868,
+      "mode": "RGB",
+      "sha256": "1a1f25f521c360936fb89e177790547093e888b6953dfc663a2cad158478d5e5"
+    }
+  ],
+  "content": "Fictional in-memory fixture rendered by actual Peach views; no private meeting data.",
+  "headlineOverflow": false,
+  "alpha": "Removed after confirming all pixels opaque."
+}

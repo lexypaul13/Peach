@@ -21,13 +21,15 @@ nonisolated struct ChatActionTally: Sendable {
     var source: ChatSource
     var total: Int { open + completed }
 }
-actor MeetingChatIndex {
+actor MeetingChatIndex: MeetingChatRetrieving {
     private let url: URL
+    private let semantic: MeetingSemanticSearch?
     private var database: ChatSearchDatabase?
     private var indexed: [String: ChatSource] = [:]
     private var library: [ChatMeetingRevision]?
     private var orderedSources: [ChatSource] = []
-    init(url: URL) { self.url = url }
+    init(url: URL, semantic: MeetingSemanticSearch? = nil) { self.url = url; self.semantic = semantic }
+    func release() async { await semantic?.release() }
 
     nonisolated static func sources(for meetings: [Meeting]) -> [ChatSource] {
         var result: [ChatSource] = []
@@ -60,6 +62,23 @@ actor MeetingChatIndex {
                 : "Saved action items: \(openCount) open, \(doneCount) completed, \(meeting.actionItems.count) total.")
         }
         return result
+    }
+
+    private nonisolated static func isUsefulForRetrieval(_ source: ChatSource) -> Bool {
+        guard source.section == "Transcript" else { return true }
+        // Apple speech results can contain a single dangling word. Keep the canonical source
+        // for old citations, but don't spend answer context on "He" or "And" in isolation.
+        // This is deliberately not a minimum word count: "2006", names, and "No" can be facts.
+        let body: Substring
+        if source.id.hasSuffix("/0"), let speakerEnd = source.text.firstIndex(of: ":") {
+            body = source.text[source.text.index(after: speakerEnd)...]
+        } else { body = source.text[...] }
+        let words = body.lowercased().split { !$0.isLetter && !$0.isNumber }
+        let fragments: Set<Substring> = ["a", "an", "the", "and", "or", "but", "so", "to", "of", "in", "on", "at",
+            "for", "with", "from", "by", "as", "than", "if", "then", "that", "this", "these", "those", "it", "its",
+            "i", "me", "my", "we", "us", "our", "you", "your", "he", "him", "his", "she", "her", "they", "them",
+            "their", "is", "are", "was", "were", "be", "been", "being", "uh", "um", "erm", "hmm"]
+        return words.contains { !fragments.contains($0) }
     }
 
     // Action answers are written from saved structured data, never by echoing indexed source text.
@@ -110,18 +129,6 @@ actor MeetingChatIndex {
         }
         return "No \(label) action items. All \(savedPhrase(total)) in \(scopePhrase(tallies)) \(total == 1 ? "is" : "are") marked \(wantsCompleted ? "open" : "complete"). \(citations(tallies))"
     }
-    private nonisolated static let smallTalk: Set<String> = [
-        "hi", "hi there", "hey", "hey there", "hello", "hello there", "yo", "howdy",
-        "good morning", "good afternoon", "good evening", "thanks", "thank you",
-        "thanks peach", "ok", "okay", "cool", "test", "testing"
-    ]
-    /// A bare greeting is not a retrieval question; answer it without loading the model.
-    nonisolated static func smallTalkReply(for question: String) -> String? {
-        let normalized = question.lowercased().split { !$0.isLetter }.joined(separator: " ")
-        guard smallTalk.contains(normalized) else { return nil }
-        return "I answer questions about your saved meetings \u{2014} summaries, decisions, action items, transcripts and your personal notes. Try \u{201C}What action items are still open?\u{201D}, \u{201C}What did we decide about pricing?\u{201D} or \u{201C}Summarize my meetings this week\u{201D}."
-    }
-
     private func execute(_ sql: String, values: [String] = []) throws -> [String] {
         guard let db = database?.handle else { throw AIError.message("Search is unavailable.") }
         var statement: OpaquePointer?
@@ -146,6 +153,17 @@ actor MeetingChatIndex {
         do { try synchronize(sources); library = revision; orderedSources = sources }
         catch { database = nil; indexed = [:]; library = nil; orderedSources = []; throw error }
     }
+    func prepare(_ meetings: [Meeting]) async throws {
+        try update(meetings)
+        guard let semantic else { return }
+        let sourceRevision = library
+        let all = orderedSources
+        let candidates = all.filter { $0.section != "Action counts" && Self.isUsefulForRetrieval($0) }
+        try await semantic.prepare(candidates: candidates, library: all)
+        try Task.checkCancellation()
+        guard library == sourceRevision else { throw CancellationError() }
+    }
+
     private func synchronize(_ sources: [ChatSource]) throws {
         if database == nil {
             var directory = url.deletingLastPathComponent()
@@ -192,10 +210,14 @@ actor MeetingChatIndex {
         if text.contains("this month") { return calendar.dateInterval(of: .month, for: now) }
         return nil
     }
-    func search(_ request: ChatRequest) throws -> ChatSearchResult {
+    func search(_ request: ChatRequest, reusingPreviousSources: Bool = false) async throws -> ChatSearchResult {
+        try await search(request, reusingPreviousSources: reusingPreviousSources, beforeEmbedding: {})
+    }
+
+    func search(_ request: ChatRequest, reusingPreviousSources: Bool,
+                beforeEmbedding: @escaping @Sendable () async throws -> Void) async throws -> ChatSearchResult {
         try Task.checkCancellation()
         try update(request.meetings)
-        if let reply = Self.smallTalkReply(for: request.question) { return .init(sources: [], directAnswer: reply) }
         let all = orderedSources
         let range = Self.dateInterval(question: request.question, now: request.now)
         if range == nil, request.question.range(of: #"\b\d{4}-\d{2}-\d{2}\b"#, options: .regularExpression) != nil {
@@ -205,7 +227,25 @@ actor MeetingChatIndex {
             request.scope.includes(meeting.id) && (range == nil || meeting.recordedAt.map { $0 >= range!.start && $0 < range!.end } == true)
         }
         let eligible = Set(meetings.map(\.id))
-        let scoped = all.filter { eligible.contains($0.meetingID) }
+        let scoped = all.filter { eligible.contains($0.meetingID) && Self.isUsefulForRetrieval($0) }
+        if reusingPreviousSources,
+           let previous = request.history.last(where: { !$0.isUser && $0.status == .complete }), !previous.sources.isEmpty {
+            // History supplies IDs, never authoritative text. Rehydrate only currently eligible sources.
+            let current = Dictionary(uniqueKeysWithValues: scoped.map { ($0.id, $0) })
+            var seen = Set<String>()
+            let cited = ChatCitationValidator.citedSources(in: previous.text, sources: previous.sources).map(\.source)
+            let sources = cited.compactMap { source -> ChatSource? in
+                guard seen.insert(source.id).inserted else { return nil }
+                return current[source.id]
+            }
+            guard !sources.isEmpty else {
+                return .init(sources: [], directAnswer: "The sources for that earlier answer are no longer available in this scope. Ask about a current meeting or choose a different scope.")
+            }
+            let changed = sources != cited
+            return .init(sources: Array(sources.prefix(12)), notice: changed
+                ? "Using current saved content. Some sources from the earlier answer changed or are unavailable."
+                : "Based on the saved sources from the earlier answer.")
+        }
         let question = request.question.lowercased()
         let actionQuestion = ["action", "follow-up", "follow up", "task"].contains { question.contains($0) }
         let countQuestion = question.contains("how many") || question.contains("count")
@@ -217,6 +257,7 @@ actor MeetingChatIndex {
             return .init(sources: tallies.map(\.source), directAnswer: Self.countAnswer(tallies))
         }
         var found: [ChatSource]
+        var searchNotice = "Answers use saved content; text search may miss differently worded passages."
         if actionQuestion && ["open", "completed", "incomplete", "outstanding"].contains(where: { question.contains($0) }) {
             let wantsCompleted = question.contains("completed") && !question.contains("incomplete")
             found = scoped.filter { $0.section == "Action items" && $0.text.hasPrefix(wantsCompleted ? "Completed:" : "Open:") }
@@ -236,7 +277,7 @@ actor MeetingChatIndex {
             let represented = Set(found.map(\.meetingID))
             found += scoped.filter { !represented.contains($0.meetingID) && $0.section != "Action counts" }
         } else {
-            let stop: Set<String> = ["the", "a", "an", "what", "did", "we", "about", "is", "are", "my", "me", "to", "of", "and", "in", "it", "that", "this", "was", "were", "do", "you", "can", "please", "meeting", "meetings"]
+            let stop: Set<String> = ["the", "a", "an", "what", "did", "we", "about", "is", "are", "my", "me", "to", "of", "and", "in", "it", "that", "this", "was", "were", "do", "you", "can", "please", "meeting", "meetings", "recording", "recordings"]
             let previous = request.history.filter(\.isUser).suffix(2).map(\.text).joined(separator: " ")
             let terms = (request.question + " " + previous).lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 1 && !stop.contains($0) }
             let query = Array(Set(terms)).sorted().prefix(32).map { "\"\($0)\"" }.joined(separator: " OR ")
@@ -244,10 +285,36 @@ actor MeetingChatIndex {
             else {
                 // Filter scope inside SQL, before LIMIT, so other meetings cannot crowd out the chosen meeting.
                 var sql = "SELECT id FROM passages WHERE passages MATCH ?"
-                var values = [query]
+                var values = ["body : (\(query))"]
                 if case .meeting(let id) = request.scope { sql += " AND meetingID = ?"; values.append(id.uuidString) }
-                sql += " ORDER BY bm25(passages, 0, 0, 2, 1)"
-                found = try execute(sql, values: values).compactMap { indexed[$0] }.filter { eligible.contains($0.meetingID) && $0.section != "Action counts" }
+                sql += " ORDER BY bm25(passages, 0, 0, 0.25, 1)"
+                func matches() throws -> [ChatSource] {
+                    try execute(sql, values: values).compactMap { indexed[$0] }.filter {
+                        eligible.contains($0.meetingID) && $0.section != "Action counts" && Self.isUsefulForRetrieval($0)
+                    }
+                }
+                found = try matches()
+                // A title locates a meeting; it doesn't make every passage evidence for a
+                // specific question. Fall back to title matches only if its body has no hits.
+                if found.isEmpty { values[0] = query; found = try matches() }
+            }
+            if let semantic {
+                let candidates = scoped.filter { $0.section != "Action counts" }
+                let sourceRevision = library
+                do {
+                    let recent = request.history.filter(\.isUser).suffix(2).map { String($0.text.prefix(1000)) }
+                    let hits = try await semantic.search(question: ([String(request.question.prefix(4000))] + recent).joined(separator: "\n"),
+                        candidates: candidates, library: all, beforeEmbedding: beforeEmbedding)
+                    try Task.checkCancellation()
+                    guard library == sourceRevision else { throw CancellationError() }
+                    found = MeetingSemanticSearch.merge(keyword: found, semantic: hits, candidates: candidates)
+                    searchNotice = "Answers use selected passages found by keyword and meaning-based search."
+                } catch is CancellationError { throw CancellationError() }
+                catch {
+                    try Task.checkCancellation()
+                    guard library == sourceRevision else { throw CancellationError() }
+                    searchNotice = "Meaning-based search is unavailable. Using keyword matches only."
+                }
             }
         }
         if found.isEmpty {
@@ -256,10 +323,10 @@ actor MeetingChatIndex {
             guard scoped.contains(where: { $0.section != "Action counts" }) else {
                 return .init(sources: [], directAnswer: Self.sentence("\(Self.meetingsPhrase(meetings)) \(meetings.count == 1 ? "has no transcript or summary" : "have no transcripts or summaries") yet, so there is nothing for me to search. Open a meeting and tap Process recording to transcribe and summarize it, then ask again."))
             }
-            return .init(sources: [], directAnswer: "I couldn’t find relevant saved content for that question. Try a meeting name, a specific topic, or a different date range.")
+            return .init(sources: [], notice: searchNotice, directAnswer: "I couldn’t find relevant saved content for that question. Try a meeting name, a specific topic, or a different date range.")
         }
         let limit = 12
-        let notice = found.count > limit ? "Based on selected passages, not an exhaustive review. Narrow the question for more complete coverage." : "Answers use saved content; text search may miss differently worded passages."
+        let notice = searchNotice + (found.count > limit ? " This is not an exhaustive review. Narrow the question for more complete coverage." : "")
         return .init(sources: Array(found.prefix(limit)), notice: notice)
     }
 }

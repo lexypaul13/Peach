@@ -5,6 +5,7 @@ import UIKit
 #endif
 
 struct LocalSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
     let viewModel: PeachAppViewModel
     @State private var bytes: Int64 = 0
     @State private var error: String?
@@ -14,12 +15,17 @@ struct LocalSettingsView: View {
     @State private var showExport = false
     @State private var showImport = false
     @State private var confirmImport = false
+    @State private var showIntroduction = false
 
     private var backupBlocked: Bool { busy || viewModel.activeRecording != nil }
 
     var body: some View {
         MeetingCanvas(background: MeetingPalette.beige) {
             VStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: 18) {
+                    ScreenIconBar(leadingSymbol: "chevron.left") { dismiss() }
+                    Text("Settings").font(.meetingDisplay(45)).fontWeight(.medium).tracking(-1.5)
+                }
                 section("01", "On this device") {
                     SectionNote("Peach keeps recordings, attachments, and meeting information on this device. No server or cloud sync is used.")
                     valueRow("Audio and attachments", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
@@ -43,12 +49,8 @@ struct LocalSettingsView: View {
                     }
                     #endif
                 }
-                section("04", "On-device AI", detail: viewModel.aiCoordinator?.installer.allReady == true ? "READY" : nil) {
-                    if let coordinator = viewModel.aiCoordinator {
-                        AISetupView(installer: coordinator.installer)
-                    } else {
-                        SectionNote("On-device AI isn’t loaded in this session. Recording, notes, and your saved meetings work as usual.")
-                    }
+                section("04", "About") {
+                    GlassLabeledIconButton(title: "About Peach", systemImage: "sparkles") { showIntroduction = true }
                 }
                 if busy {
                     HStack(spacing: 10) {
@@ -64,9 +66,8 @@ struct LocalSettingsView: View {
                 }
             }
         }
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        .sheet(isPresented: $showIntroduction) { AboutPeachView() }
+        .toolbar(.hidden, for: .navigationBar)
         .task {
             if let files = viewModel.localFiles {
                 do { bytes = try await LocalFileOperations.storageBytes(files: files) }

@@ -34,7 +34,7 @@ struct InteractiveFolderLibraryScreen: View {
                         .tracking(-1.2)
                 }
                 Spacer(minLength: 0)
-                GlassIconButton(title: "Create folder", systemImage: "folder.badge.plus", size: 52) {
+                GlassIconButton(title: "Create folder", systemImage: "folder.badge.plus") {
                     showCreate = true
                 }
                 .sheet(isPresented: $showCreate) {
@@ -241,8 +241,7 @@ struct InteractiveCreateFolderSheet: View {
                 HStack {
                     GlassIconButton(
                         title: "Close create folder",
-                        systemImage: "chevron.down",
-                        size: 52,
+                        systemImage: "chevron.left",
                         action: close
                     )
 

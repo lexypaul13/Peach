@@ -4,10 +4,16 @@ import Observation
 @MainActor @Observable final class MeetingAICoordinator {
     let installer: AIModelInstaller
     private(set) var error: String?
-    var foreground = true { didSet { if foreground { memoryPressure = false } else { interruptChat?() }; reconcile() } }
+    var foreground = true {
+        didSet {
+            if foreground { memoryPressure = false; failedPreparation = nil }
+            else { interruptChat?() }
+            reconcile()
+        }
+    }
     private var memoryPressure = false
     func pauseForMemoryPressure() {
-        memoryPressure = true; interruptChat?(); task?.cancel()
+        memoryPressure = true; interruptChat?(); task?.cancel(); preparationTask?.cancel()
 
     }
     var recording = false { didSet { if recording { interruptChat?() }; reconcile() } }
@@ -22,17 +28,27 @@ import Observation
     @ObservationIgnored private var epoch = UUID()
     private(set) var chatID: UUID?
     @ObservationIgnored var interruptChat: (() -> Void)?
+    @ObservationIgnored var prepareSearch: (@Sendable ([Meeting]) async throws -> Void)?
+    @ObservationIgnored private var preparationTask: Task<Void, Never>?
+    @ObservationIgnored private var idleReleaseTask: Task<Void, Never>?
+    @ObservationIgnored private var preparationRevision: [ChatMeetingRevision]?
+    @ObservationIgnored private var preparedRevision: [ChatMeetingRevision]?
+    @ObservationIgnored private var failedPreparation: [ChatMeetingRevision]?
+    var isPreparingSearch: Bool { preparationTask != nil }
     var chatModel: LocalMeetingGenerator? { generator as? LocalMeetingGenerator }
 
     /// A single lease serializes chat and automatic processing. Recording always preempts both.
     func acquireChat(_ id: UUID) async throws {
         guard chatID == nil else { throw AIError.message("Another answer is still stopping. Try again shortly.") }
         guard foreground, !recording else { throw AIError.message("Chat is available when Peach is open and recording has stopped.") }
-        guard installer.ready.contains("qwen") else { throw AIError.message("Prepare offline AI in Settings before asking Peach.") }
+        guard installer.ready.contains("qwen") else { throw AIError.message("Finish AI setup before asking Peach.") }
         memoryPressure = false
         chatID = id
         task?.cancel()
+        preparationTask?.cancel()
         await task?.value
+        await preparationTask?.value
+        await idleReleaseTask?.value
         do {
             try Task.checkCancellation()
             guard foreground, !recording, chatID == id else { throw CancellationError() }
@@ -43,6 +59,17 @@ import Observation
         chatID = nil
         reconcile()
     }
+    /// Even idle cleanup owns the resource barrier: a quick foreground transition
+    /// must not let an old cleanup release a newly loaded model or embedding engine.
+    func releaseIdleChatResources(_ release: @escaping @Sendable () async -> Void) {
+        guard chatID == nil, task == nil, preparationTask == nil, idleReleaseTask == nil else { return }
+        idleReleaseTask = Task { [weak self] in
+            await release()
+            guard let self else { return }
+            idleReleaseTask = nil
+            if foreground && !recording { reconcile() }
+        }
+    }
 
     init(installer: AIModelInstaller, repository: any MeetingLibraryRepositoryProtocol, files: LocalFileStore,
          transcriber: any MeetingTranscribing = AppleMeetingTranscriber(), diarizer: any MeetingDiarizing = FluidMeetingDiarizer(), generator: any MeetingGenerating = LocalMeetingGenerator(), changed: @escaping () -> Void) {
@@ -50,7 +77,10 @@ import Observation
         self.transcriber = transcriber; self.diarizer = diarizer; self.generator = generator
         installer.onReady = { [weak self] in self?.reconcile() }
     }
-    func reset() { epoch = UUID(); interruptChat?(); task?.cancel() }
+    func reset() {
+        epoch = UUID(); interruptChat?(); task?.cancel(); preparationTask?.cancel()
+        preparedRevision = nil; failedPreparation = nil
+    }
     func retry(_ id: UUID) {
         if let state = current(id)?.ai?.state,
            ![.failed, .cancelled, .paused, .complete].contains(state), error == nil { return }
@@ -77,23 +107,62 @@ import Observation
         if repository.commitAI(meeting, expected: previous) { changed() }
     }
     func reconcile() {
-        if !foreground || recording || memoryPressure || !installer.allReady || (activeID != nil && current(activeID!) == nil) { task?.cancel(); return }
-        guard chatID == nil, task == nil, installer.allReady, error == nil else { return }
-        guard let meeting = repository.snapshot.meetings.first(where: {
+        if !foreground || recording || memoryPressure {
+            task?.cancel(); preparationTask?.cancel(); return
+        }
+        if !installer.allReady || (activeID != nil && current(activeID!) == nil) { task?.cancel() }
+        if let preparationRevision, preparationRevision != repository.snapshot.meetings.map(ChatMeetingRevision.init) {
+            preparationTask?.cancel()
+        }
+        guard chatID == nil, task == nil, idleReleaseTask == nil else { return }
+        let meeting = repository.snapshot.meetings.first(where: {
             guard let state = $0.ai?.state else { return false }
             return ![.complete, .failed, .cancelled].contains(state) && !$0.audioFileNames.isEmpty
-        }) else { return }
+        })
+        guard installer.allReady, error == nil, let meeting else {
+            scheduleSearchPreparation()
+            return
+        }
+        preparationTask?.cancel()
         activeID = meeting.id
         let runEpoch = epoch
         task = Task { [weak self] in
             guard let self else { return }
-            await generator.release()
-            await run(meeting, epoch: runEpoch)
+            // A recording may finish while idle indexing is still releasing MiniLM.
+            await preparationTask?.value
+            if !Task.isCancelled && epoch == runEpoch {
+                await generator.release()
+                await run(meeting, epoch: runEpoch)
+            }
             await generator.release()
             task = nil; activeID = nil
             if foreground && !recording { reconcile() }
         }
     }
+    private func scheduleSearchPreparation() {
+        guard preparationTask == nil, installer.ready.contains("qwen"), let prepareSearch else { return }
+        let meetings = repository.snapshot.meetings
+        let revision = meetings.map(ChatMeetingRevision.init)
+        guard revision != preparedRevision, revision != failedPreparation else { return }
+        preparationRevision = revision
+        let runEpoch = epoch
+        preparationTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            do {
+                try Task.checkCancellation()
+                try await prepareSearch(meetings)
+                try Task.checkCancellation()
+                if epoch == runEpoch { preparedRevision = revision }
+            } catch {
+                // Search can still use FTS or retry missing vectors on demand. Don't
+                // repeatedly retry a broken derived index while the app is idle.
+                if !Task.isCancelled && epoch == runEpoch { failedPreparation = revision }
+            }
+            preparationTask = nil; preparationRevision = nil
+            if foreground && !recording { reconcile() }
+        }
+    }
+    func waitForSearchPreparation() async { await preparationTask?.value }
     private func current(_ id: UUID) -> Meeting? { repository.snapshot.meetings.first { $0.id == id } }
     private func commit(_ meeting: inout Meeting, previous: Meeting, epoch runEpoch: UUID) throws {
         try Task.checkCancellation()

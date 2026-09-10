@@ -14,7 +14,7 @@ nonisolated struct AppleMeetingTranscriber: MeetingTranscribing {
     @concurrent func transcribe(_ url: URL, offset: Double) async throws -> [TranscriptSegment] {
         guard SpeechTranscriber.isAvailable,
               await SpeechTranscriber.installedLocales.contains(where: { $0.identifier.replacingOccurrences(of: "_", with: "-") == "en-US" }) else {
-            throw AIError.message("Prepare English speech in Settings first.")
+            throw AIError.message("Finish AI setup to install English speech.")
         }
         let transcriber = SpeechTranscriber(locale: Locale(identifier: "en-US"), transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
         let analyzer = SpeechAnalyzer(modules: [transcriber])

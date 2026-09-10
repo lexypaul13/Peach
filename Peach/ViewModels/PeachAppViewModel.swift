@@ -7,6 +7,10 @@ final class PeachAppViewModel {
     private(set) var library: MeetingLibrarySnapshot
     private(set) var activeRecording: RecordingViewModel? { didSet { aiCoordinator?.recording = activeRecording != nil; activeRecording?.onLimitReached = { [weak self] in if let self, let recording = self.activeRecording { self.finishRecording(recording) } } } }
     var isChatPresented = false
+    var isAISetupPresented = false
+    var needsAISetup: Bool {
+        localFiles != nil && (aiCoordinator == nil || (aiCoordinator?.installer.hasChecked == true && aiCoordinator?.installer.allReady == false))
+    }
     private(set) var meetingChat: MeetingChatViewModel?
     private(set) var aiCoordinator: MeetingAICoordinator?
     private(set) var processingPhases: [UUID: MeetingProcessingPhase] = [:]
@@ -25,6 +29,7 @@ final class PeachAppViewModel {
     @ObservationIgnored private var meetingsNeedingGeneratedTitle: Set<UUID> = []
 
     @ObservationIgnored private var undoExpiryTask: Task<Void, Never>?
+    @ObservationIgnored private var presentedUndoID: UUID?
     @ObservationIgnored private var processingGenerations: [UUID: UUID] = [:]
     @ObservationIgnored private var suspendedProcessing: Set<UUID> = []
 
@@ -61,17 +66,37 @@ final class PeachAppViewModel {
             } catch { operationError = error.localizedDescription }
         }
         if let coordinator = aiCoordinator, let model = coordinator.chatModel, let localFiles {
-            let service = LocalMeetingChatService(index: MeetingChatIndex(url: localFiles.root.appendingPathComponent("ChatSearch/search.sqlite")), model: model)
+            let service = LocalMeetingChatService(index: MeetingChatIndex(url: localFiles.root.appendingPathComponent("ChatSearch/search.sqlite"),
+                semantic: MeetingSemanticSearch(file: localFiles.root.appendingPathComponent("ChatSearch/semantic-v1.json"), embedder: BundledMeetingEmbedder())), model: model)
             meetingChat = MeetingChatViewModel(repository: repository, service: service, coordinator: coordinator) { [weak self] in self?.refreshLibrary() }
         } else if localStore == nil {
-            meetingChat = MeetingChatViewModel(repository: repository, service: PreviewMeetingChatService()) { [weak self] in self?.refreshLibrary() }
+            meetingChat = MeetingChatViewModel(repository: repository, service: PreviewMeetingChatService(), isPreview: true) { [weak self] in self?.refreshLibrary() }
         }
     }
 
     func openChat(scope: ChatScope = .allMeetings) {
+        if localFiles != nil && aiCoordinator?.installer.allReady != true {
+            isAISetupPresented = true
+            return
+        }
         guard let meetingChat else { operationError = "Chat could not start. Reopen Peach and try again."; return }
         meetingChat.open(scope: scope)
         isChatPresented = true
+    }
+
+    func retryAIInitialization() {
+        guard aiCoordinator == nil, let localFiles else { return }
+        do {
+            let installer = try AIModelInstaller(root: localFiles.root)
+            let coordinator = MeetingAICoordinator(installer: installer, repository: repository, files: localFiles) { [weak self] in self?.refreshLibrary() }
+            aiCoordinator = coordinator
+            if let model = coordinator.chatModel {
+                let service = LocalMeetingChatService(index: MeetingChatIndex(url: localFiles.root.appendingPathComponent("ChatSearch/search.sqlite"),
+                    semantic: MeetingSemanticSearch(file: localFiles.root.appendingPathComponent("ChatSearch/semantic-v1.json"), embedder: BundledMeetingEmbedder())), model: model)
+                meetingChat = MeetingChatViewModel(repository: repository, service: service, coordinator: coordinator) { [weak self] in self?.refreshLibrary() }
+            }
+            operationError = nil
+        } catch { operationError = error.localizedDescription }
     }
 
     convenience init(dependencies: AppDependencies, router: AppRouter? = nil) {
@@ -125,7 +150,8 @@ final class PeachAppViewModel {
     }
 
     func minimizeRecording() {
-        router.returnHome()
+        activeRecording?.checkpoint()
+        router.dismissRecording()
     }
 
     func finishRecording(_ session: RecordingViewModel) {
@@ -164,7 +190,7 @@ final class PeachAppViewModel {
             meetingsNeedingGeneratedTitle.insert(meeting.id)
         }
         activeRecording = nil
-        router.showMeeting(id: meeting.id, replacingPath: true)
+        router.finishRecording(meetingID: meeting.id)
         beginProcessing(meetingID: meeting.id)
     }
 
@@ -295,7 +321,7 @@ final class PeachAppViewModel {
         catch { operationError = "The meeting is saved, but its draft could not be cleared. Tap Finish to retry. \(error.localizedDescription)"; return }
         session.close()
         activeRecording = nil
-        router.showMeeting(id: draft.id, replacingPath: true)
+        router.finishRecording(meetingID: draft.id)
     }
     func discardRecording() {
         guard let session = activeRecording else { return }
@@ -459,13 +485,18 @@ final class PeachAppViewModel {
     }
 
     private func updateUndoPresentation() {
-        undoExpiryTask?.cancel()
         guard let action = repository.undoAction else {
+            undoExpiryTask?.cancel()
+            presentedUndoID = nil
             undoMessage = nil
             return
         }
+        // Unrelated library refreshes must not restart or redisplay this confirmation.
+        guard presentedUndoID != action.id else { return }
+        undoExpiryTask?.cancel()
+        presentedUndoID = action.id
         undoMessage = action.message
-        let delay = max(0, action.expiresAt.timeIntervalSince(dateProvider.now))
+        let delay = min(3, max(0, action.expiresAt.timeIntervalSince(dateProvider.now)))
         undoExpiryTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self, !Task.isCancelled else { return }

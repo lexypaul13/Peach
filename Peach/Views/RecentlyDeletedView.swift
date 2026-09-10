@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RecentlyDeletedView: View {
+    @Environment(\.dismiss) private var dismiss
     let meetings: [Meeting]
     let deletedDates: [UUID: Date]
     let restore: (UUID) -> Void
@@ -10,6 +11,8 @@ struct RecentlyDeletedView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                ScreenIconBar { dismiss() }
+                Text("Recently Deleted").font(.meetingDisplay(39)).fontWeight(.medium).tracking(-1.2)
                 Text("Deleted meetings are kept for 30 days. Restore one to return it to its original folder, or to Your meetings if that folder no longer exists.")
                     .font(.meetingDisplay(17, relativeTo: .body))
                     .foregroundStyle(.secondary)
@@ -33,9 +36,7 @@ struct RecentlyDeletedView: View {
         .background(MeetingPalette.beige.ignoresSafeArea())
         .foregroundStyle(MeetingPalette.black)
         .tint(MeetingPalette.darkBrown)
-        .navigationTitle("Recently Deleted")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("Permanently delete this meeting?", isPresented: Binding(
             get: { deletionTarget != nil },
             set: { if !$0 { deletionTarget = nil } }

@@ -4,18 +4,42 @@ import SwiftUI
 struct PeachApp: App {
     var body: some Scene {
         // The beige palette is light-only; adaptive system colors would turn white on it.
-        WindowGroup { LibraryStartupView().preferredColorScheme(.light) }
+        WindowGroup {
+            Group {
+                #if DEBUG
+                // Enter this isolated host before opening the on-device library or AI models.
+                if ProcessInfo.processInfo.arguments.contains("--marketing-screenshots") {
+                    MarketingScreenshotHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--onboarding-ui-tests") {
+                    OnboardingPreviewHost()
+                } else if ProcessInfo.processInfo.arguments.contains("--chat-feedback-ui-tests") {
+                    ChatFeedbackPreviewHost()
+                } else {
+                    LibraryStartupView()
+                }
+                #else
+                LibraryStartupView()
+                #endif
+            }
+            .preferredColorScheme(.light)
+        }
     }
 }
 
 private struct LibraryStartupView: View {
     @State private var viewModel: PeachAppViewModel?
     @State private var loadError: String?
+    @State private var onboarding: OnboardingStore?
     var body: some View {
         Group {
             if let viewModel {
-                PeachInteractiveAppFlow(viewModel: viewModel)
-                    .task { await viewModel.cleanupUnusedFiles() }
+                if let onboarding, !onboarding.isComplete {
+                    PeachOnboardingView(store: onboarding, installer: viewModel.aiCoordinator?.installer,
+                        initializationError: viewModel.operationError, retryInitialization: viewModel.retryAIInitialization)
+                } else {
+                    PeachInteractiveAppFlow(viewModel: viewModel)
+                        .task { await viewModel.cleanupUnusedFiles() }
+                }
             } else if let loadError {
                 VStack(alignment: .leading, spacing: 20) {
                     Text("Your library couldn’t open").font(.title.bold())
@@ -40,6 +64,11 @@ private struct LibraryStartupView: View {
         }
         #endif
         do {
+            let files = try LocalFileStore.live()
+            if onboarding == nil {
+                onboarding = OnboardingStore(persistence: OnboardingPreferences(defaults: .standard),
+                    libraryExisted: FileManager.default.fileExists(atPath: files.root.appendingPathComponent("Library.store").path))
+            }
             let model = PeachAppViewModel(dependencies: try .live())
             try model.recoverLocalDraft()
             viewModel = model

@@ -5,6 +5,39 @@ import Testing
 @MainActor
 struct RecordingViewModelTests {
     @Test
+    func captureFailureSurvivesRoutineCheckpoints() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let audio = try LocalAudioRecorder(files: LocalFileStore(root: root))
+        let session = RecordingViewModel(startsPaused: true, audio: audio, saveDraft: { _ in })
+        defer { session.close() }
+        audio.onInterruption?("No audio is reaching the recording.")
+        #expect(session.isPaused)
+        #expect(!session.needsSaveRetry)
+        #expect(session.checkpoint())
+        #expect(session.errorMessage == "No audio is reaching the recording.")
+    }
+
+    @Test
+    func draftSaveFailureTakesPriorityAndCanBeRetried() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let audio = try LocalAudioRecorder(files: LocalFileStore(root: root))
+        var failSave = true
+        let session = RecordingViewModel(startsPaused: true, audio: audio, saveDraft: { _ in
+            if failSave { throw LocalStorageError.invalidFile }
+        })
+        defer { session.close() }
+        audio.onInterruption?("No audio is reaching the recording.")
+        #expect(session.needsSaveRetry)
+        #expect(session.errorMessage?.contains("Couldn’t save") == true)
+        failSave = false
+        #expect(session.checkpoint())
+        #expect(!session.needsSaveRetry)
+        #expect(session.errorMessage == nil)
+    }
+
+    @Test
     func timerPausesAndResumesUsingInjectedClock() {
         let clock = MutableDateProvider()
         let viewModel = RecordingViewModel(dateProvider: clock)

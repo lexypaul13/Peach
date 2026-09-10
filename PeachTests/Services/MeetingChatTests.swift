@@ -34,11 +34,11 @@ struct MeetingChatSearchTests {
         let noMeetings = try await search.search(.init(question: "amber", history: [], scope: .allMeetings, meetings: []))
         #expect(noMeetings.sources.isEmpty)
     }
-    @Test func citationsRejectMissingUnknownAndUncitedParagraphs() throws {
+    @Test func citationsAllowConversationalTextButRejectMissingOrUnknownSources() throws {
         let source = MeetingChatIndex.sources(for: TestFixtures.snapshot().meetings)[0]
         #expect(throws: (any Error).self) { try ChatCitationValidator.validate("An unsupported claim", sources: [source]) }
         #expect(throws: (any Error).self) { try ChatCitationValidator.validate("Claim [s2]", sources: [source]) }
-        #expect(throws: (any Error).self) { try ChatCitationValidator.validate("Claim [s1]\n\nAnother claim", sources: [source]) }
+        #expect(try ChatCitationValidator.validate("Here's what I found.\n\nClaim [s1]\n\nWould you like a shorter version?", sources: [source]) == [source])
         #expect(try ChatCitationValidator.validate("Claim [s1]", sources: [source]) == [source])
     }
     @Test func actionCountsUseSavedCompletionAndDates() async throws {
@@ -96,14 +96,6 @@ struct MeetingChatSearchTests {
         #expect(answer.hasPrefix("These 2 meetings have 2 saved action items: 1 open, 1 completed."))
         #expect(answer.contains("Alex \u{2014} 1 open, 1 completed. [s1]"))
         #expect(!answer.contains("Planning \u{2014}"))
-    }
-    @Test func greetingsAnswerWithoutRetrievalOrModel() async throws {
-        let (root, search) = index(); defer { try? FileManager.default.removeItem(at: root) }
-        let result = try await search.search(.init(question: "Hi", history: [], scope: .allMeetings, meetings: TestFixtures.snapshot().meetings))
-        #expect(result.directAnswer?.contains("I answer questions about your saved meetings") == true)
-        #expect(result.sources.isEmpty)
-        #expect(MeetingChatIndex.smallTalkReply(for: "hello there!") != nil)
-        #expect(MeetingChatIndex.smallTalkReply(for: "hi, what did we decide about pricing?") == nil)
     }
     @Test func unprocessedRecordingsSaySoInsteadOfBlamingTheQuestion() async throws {
         let (root, search) = index(); defer { try? FileManager.default.removeItem(at: root) }

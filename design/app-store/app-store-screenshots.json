@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 2,
+  "appName": "Peach",
+  "themeId": "peach",
+  "connectedCanvas": false,
+  "locales": [
+    "en"
+  ],
+  "locale": "en",
+  "device": "iphone",
+  "orientation": "portrait",
+  "appIcon": "/app-icon.png",
+  "slidesByDevice": {
+    "iphone": [
+      {
+        "id": "peach-01",
+        "layout": "hero",
+        "label": {
+          "en": "PEACH · PRIVATE MEETING NOTES"
+        },
+        "headline": {
+          "en": "Be there.\nWe’ll take notes."
+        },
+        "screenshot": "/screenshots/apple/iphone/en/recording.png",
+        "inverted": false,
+        "transforms": {
+          "caption": {
+            "x": 90,
+            "y": 170,
+            "width": 1140,
+            "height": 450
+          },
+          "device": {
+            "x": 175,
+            "y": 780,
+            "width": 970,
+            "height": 1976.0665362035224,
+            "rotation": -2
+          }
+        },
+        "textElements": [
+          {
+            "id": "copy-590",
+            "text": {
+              "en": "Record the moment. Keep what matters."
+            },
+            "transform": {
+              "x": 100,
+              "y": 590,
+              "width": 1120,
+              "height": 90
+            },
+            "fontSize": 44,
+            "fontWeight": 400,
+            "color": "#74523A",
+            "align": "center"
+          }
+        ]
+      },
+      {
+        "id": "peach-02",
+        "layout": "device-bottom",
+        "label": {
+          "en": "FROM CONVERSATION TO CLARITY"
+        },
+        "headline": {
+          "en": "Less replay.\nMore takeaway."
+        },
+        "screenshot": "/screenshots/apple/iphone/en/summary.png",
+        "inverted": false,
+        "transforms": {
+          "caption": {
+            "x": 90,
+            "y": 145,
+            "width": 1140,
+            "height": 450
+          },
+          "device": {
+            "x": 175,
+            "y": 740,
+            "width": 970,
+            "height": 1976.0665362035224,
+            "rotation": 2
+          }
+        },
+        "textElements": [
+          {
+            "id": "copy-565",
+            "text": {
+              "en": "Detailed summaries, ready to revisit."
+            },
+            "transform": {
+              "x": 100,
+              "y": 565,
+              "width": 1120,
+              "height": 90
+            },
+            "fontSize": 44,
+            "fontWeight": 400,
+            "color": "#74523A",
+            "align": "center"
+          }
+        ]
+      },
+      {
+        "id": "peach-03",
+        "layout": "hero",
+        "label": {
+          "en": "ASK PEACH"
+        },
+        "headline": {
+          "en": "Your meetings.\nWith answers."
+        },
+        "screenshot": "/screenshots/apple/iphone/en/chat.png",
+        "inverted": true,
+        "transforms": {
+          "caption": {
+            "x": 90,
+            "y": 155,
+            "width": 1140,
+            "height": 450
+          },
+          "device": {
+            "x": 160,
+            "y": 775,
+            "width": 1000,
+            "height": 2037.1819960861058,
+            "rotation": -2
+          }
+        },
+        "textElements": [
+          {
+            "id": "copy-575",
+            "text": {
+              "en": "Ask a question. Follow the source."
+            },
+            "transform": {
+              "x": 100,
+              "y": 575,
+              "width": 1120,
+              "height": 90
+            },
+            "fontSize": 44,
+            "fontWeight": 400,
+            "color": "#C8B5A5",
+            "align": "center"
+          }
+        ]
+      },
+      {
+        "id": "peach-04",
+        "layout": "device-bottom",
+        "label": {
+          "en": "A LITTLE ORDER"
+        },
+        "headline": {
+          "en": "A home for\nevery meeting."
+        },
+        "screenshot": "/screenshots/apple/iphone/en/folders.png",
+        "inverted": false,
+        "transforms": {
+          "caption": {
+            "x": 90,
+            "y": 155,
+            "width": 1140,
+            "height": 450
+          },
+          "device": {
+            "x": 178,
+            "y": 765,
+            "width": 965,
+            "height": 1965.8806262230921,
+            "rotation": 2
+          }
+        },
+        "textElements": [
+          {
+            "id": "copy-575",
+            "text": {
+              "en": "Keep projects, people, and ideas together."
+            },
+            "transform": {
+              "x": 90,
+              "y": 575,
+              "width": 1140,
+              "height": 90
+            },
+            "fontSize": 44,
+            "fontWeight": 400,
+            "color": "#74523A",
+            "align": "center"
+          }
+        ]
+      },
+      {
+        "id": "peach-05",
+        "layout": "no-device",
+        "label": {
+          "en": "PRIVATE BY DESIGN"
+        },
+        "headline": {
+          "en": "Big ideas.\nYours to keep."
+        },
+        "screenshot": "",
+        "inverted": true,
+        "transforms": {
+          "caption": {
+            "x": 90,
+            "y": 250,
+            "width": 1140,
+            "height": 450
+          }
+        },
+        "textElements": [
+          {
+            "id": "copy-1070",
+            "text": {
+              "en": "Record.\nTranscribe.\nSummarize.\nAsk Peach."
+            },
+            "transform": {
+              "x": 120,
+              "y": 1070,
+              "width": 1080,
+              "height": 1000
+            },
+            "fontSize": 126,
+            "fontWeight": 500,
+            "color": "#E7DBD1",
+            "align": "center"
+          },
+          {
+            "id": "copy-2220",
+            "text": {
+              "en": "On your device.\nNo account needed."
+            },
+            "transform": {
+              "x": 120,
+              "y": 2220,
+              "width": 1080,
+              "height": 190
+            },
+            "fontSize": 58,
+            "fontWeight": 400,
+            "color": "#E7DBD1",
+            "align": "center"
+          },
+          {
+            "id": "copy-2550",
+            "text": {
+              "en": "Download AI once during setup."
+            },
+            "transform": {
+              "x": 120,
+              "y": 2550,
+              "width": 1080,
+              "height": 90
+            },
+            "fontSize": 36,
+            "fontWeight": 400,
+            "color": "#C8B5A5",
+            "align": "center"
+          }
+        ]
+      }
+    ],
+    "android": [],
+    "ipad": [],
+    "android-7": [],
+    "android-10": [],
+    "feature-graphic": []
+  }
+}

@@ -3,21 +3,26 @@ import SwiftUI
 struct MeetingChatView: View {
     @Bindable var model: MeetingChatViewModel
     let dismiss: () -> Void
+    var exporter: any ConversationExporting = LocalConversationExporter()
+    var openAISetup: (() -> Void)?
     @State private var showHistory = false
     @State private var showScope = false
     @State private var scopeSearch = ""
     @State private var source: ChatSource?
     @State private var deleteID: UUID?
+    @State private var exportSnapshot: ConversationExportSnapshot?
     @FocusState private var composerFocused: Bool
+    @State private var followsAnswer = true
+    @State private var nearBottom = true
 
     private var canSend: Bool {
-        !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.availability == nil
+        !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.availability == nil && !model.isBusy
     }
 
     private var suggestionChips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
-                ForEach(["What were the main decisions?", "What action items are still open?", "Summarize my meetings this week"], id: \.self) { suggestion in
+                ForEach(["What can you help me with?", "What were the main decisions?", "What action items are still open?", "Summarize my meetings this week"], id: \.self) { suggestion in
                     Button(suggestion) { model.draft = suggestion; composerFocused = true }
                         .font(.meetingDisplay(15, relativeTo: .subheadline))
                         .foregroundStyle(MeetingPalette.black)
@@ -34,7 +39,7 @@ struct MeetingChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("What did we talk about yesterday?", text: $model.draft, axis: .vertical)
+            TextField("Ask Peach a question…", text: $model.draft, axis: .vertical)
                 .lineLimit(1...5)
                 .focused($composerFocused)
                 .font(.meetingDisplay(17, relativeTo: .body))
@@ -57,9 +62,9 @@ struct MeetingChatView: View {
                     .background(MeetingPalette.brown.opacity(0.18), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Chat scope, \(model.scopeLabel)")
+                .accessibilityLabel(model.scopeLabel)
                 Spacer(minLength: 8)
-                if model.isBusy {
+                if model.isResponding {
                     Button { model.stop() } label: { composerIcon("stop.fill", enabled: true) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Stop answer")
@@ -92,51 +97,74 @@ struct MeetingChatView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 20) {
+                            if model.isPreview {
+                                Text("Preview mode · sample responses").font(.caption).foregroundStyle(.secondary)
+                            }
                             if model.conversation?.messages.isEmpty ?? true {
-                                Text("Ask about your meetings").font(.title2.bold())
-                                Text("Answers use saved meeting content, including personal notes. Everything stays on this device.").foregroundStyle(.secondary)
+                                Text("What's on your mind?").font(.title2.bold())
+                                Text("Ask a general question, explore an idea, or find something in your saved meetings and personal notes. Everything stays on this device.").foregroundStyle(.secondary)
                             }
                             ForEach(model.conversation?.messages ?? []) { message in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text(message.isUser ? "You" : "Peach").font(.caption.bold())
-                                    Text(message.status == .pending ? (model.visibleText.isEmpty ? message.text : model.visibleText) : message.text)
+                                if message.isUser {
+                                    Text(message.text)
+                                        .font(.meetingDisplay(17, relativeTo: .body))
                                         .textSelection(.enabled)
-                                    if message.status != .pending {
-                                        if let notice = message.notice { Text(notice).font(.caption).foregroundStyle(.secondary) }
-                                        if message.status != .complete { Label("Incomplete answer", systemImage: "exclamationmark.circle").font(.caption) }
-                                        ForEach(Array(message.sources.enumerated()), id: \.element.id) { index, item in
-                                            Button {
-                                                source = model.currentSource(item)
-                                            } label: {
-                                                VStack(alignment: .leading, spacing: 3) {
-                                                    Label("[s\(index + 1)] \(item.label)", systemImage: "text.quote")
-                                                    if let state = model.sourceState(item) { Text(state).font(.caption) }
-                                                }
-                                            }
-                                            .font(.caption)
-                                            .disabled(model.currentSource(item) == nil)
-                                        }
-                                    }
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 12)
+                                        .background(MeetingPalette.brown.opacity(0.22), in: RoundedRectangle(cornerRadius: 20))
+                                        .frame(maxWidth: .infinity, alignment: .trailing)
+                                        .padding(.leading, 36)
+                                } else {
+                                    let latest = message.id == model.conversation?.messages.last?.id
+                                    ChatReplyView(message: message,
+                                        streamingText: model.visibleText,
+                                        isResponding: latest && model.isResponding && message.status == .pending,
+                                        stage: latest ? model.stage : nil,
+                                        allowsRetry: latest,
+                                        retryEnabled: !model.isBusy && model.availability == nil,
+                                        retry: model.retry,
+                                        openSource: { source = model.currentSource($0) },
+                                        sourceState: model.sourceState,
+                                        sourceAvailable: { model.currentSource($0) != nil })
                                 }
-                                .padding(14)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(message.isUser ? MeetingPalette.brown.opacity(0.22) : MeetingPalette.black.opacity(0.035), in: RoundedRectangle(cornerRadius: 16))
                             }
-                            if let stage = model.stage { HStack { ProgressView(); Text(stage).font(.callout) } }
-                            if let error = model.error { Label(error, systemImage: "exclamationmark.triangle").font(.callout) }
-                            if let last = model.conversation?.messages.last, !last.isUser, [.failed, .interrupted].contains(last.status) || (!model.isBusy && last.status == .pending) {
-                                Button("Retry answer", systemImage: "arrow.clockwise") { model.retry() }
-                                    .disabled(model.isBusy || model.availability != nil)
+                            if let error = model.standaloneError {
+                                HStack(alignment: .top, spacing: 12) {
+                                    Label(error, systemImage: "exclamationmark.circle").font(.callout)
+                                    Spacer(minLength: 0)
+                                    Button("Dismiss", systemImage: "xmark", action: model.dismissStandaloneError)
+                                        .labelStyle(.iconOnly)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                                .accessibilityIdentifier("chat-standalone-error")
                             }
                             Color.clear.frame(height: 1).id("chat-bottom")
                         }
                         .padding(18)
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: model.conversation?.messages.count) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                    .onChange(of: composerFocused) { if composerFocused { proxy.scrollTo("chat-bottom", anchor: .bottom) } }
+                    .onScrollGeometryChange(for: Bool.self) { geometry in
+                        geometry.contentSize.height - geometry.visibleRect.maxY < 80
+                    } action: { _, atBottom in nearBottom = atBottom }
+                    .onScrollPhaseChange { _, phase in
+                        if phase == .interacting { followsAnswer = false }
+                        if phase == .idle && nearBottom { followsAnswer = true }
+                    }
+                    .onChange(of: model.conversation?.messages.count) {
+                        followsAnswer = true
+                        proxy.scrollTo("chat-bottom", anchor: .bottom)
+                    }
+                    .onChange(of: model.visibleText) {
+                        if followsAnswer { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                    }
+                    .onChange(of: composerFocused) {
+                        if composerFocused { followsAnswer = true; proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                    }
                 }
                 if let message = model.availability { Text(message).font(.caption).padding(.horizontal, 18) }
+                if model.availability?.contains("Finish AI setup") == true, let openAISetup {
+                    Button("Finish AI setup", systemImage: "arrow.down.circle", action: openAISetup).padding(12)
+                }
                 if model.conversation?.messages.isEmpty ?? true { suggestionChips }
                 composer
             }
@@ -150,28 +178,18 @@ struct MeetingChatView: View {
                     Menu {
                         Button("New chat", systemImage: "square.and.pencil") { model.newChat() }
                         Button("History", systemImage: "clock") { showHistory = true }
+                        Button("Export conversation", systemImage: "square.and.arrow.up") {
+                            guard let chat = model.conversation, !model.isBusy, !chat.messages.isEmpty else { return }
+                            exportSnapshot = ConversationExportSnapshot(conversation: chat, meetings: model.meetings)
+                        }
+                        .disabled(model.isBusy || model.conversation?.messages.isEmpty != false)
                         if let id = model.selectedID { Button("Delete conversation", systemImage: "trash", role: .destructive) { deleteID = id } }
                     } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("Chat actions")
                 }
             }
-            .sheet(isPresented: $showHistory) {
-                NavigationStack {
-                    List {
-                        if model.history.isEmpty { Text("No saved conversations yet.") }
-                        ForEach(model.history) { chat in
-                            Button { model.select(chat); showHistory = false } label: {
-                                VStack(alignment: .leading) { Text(chat.title); Text(chat.updatedAt, style: .date).font(.caption) }
-                            }
-                            .accessibilityIdentifier("chat-history-" + chat.id.uuidString)
-                            .swipeActions { Button("Delete", role: .destructive) { model.delete(chat.id) } }
-                        }
-                    }
-                    .scrollContentBackground(.hidden).background(MeetingPalette.beige)
-                    .navigationTitle("Chat history")
-                    .toolbar { Button("Done") { showHistory = false } }
-                }
-            }
+            .sheet(isPresented: $showHistory) { ConversationHistoryView(model: model) }
+            .sheet(item: $exportSnapshot) { ConversationExportView(snapshot: $0, exporter: exporter) }
             .sheet(isPresented: $showScope) {
                 NavigationStack {
                     List {

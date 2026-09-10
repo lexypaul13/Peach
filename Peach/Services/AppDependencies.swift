@@ -24,7 +24,9 @@ struct AppDependencies {
         var meetings = MeetingMockData.recentMeetings
         if feedbackFixture {
             meetings[0].title = "Feedback test meeting"
-            meetings[0].summary = "A short summary for the transcript layout test."
+            meetings[0].summary = (1...12).map { index in
+                "Topic \(index). The team reviewed the proposed recording flow, discussed why clear feedback matters, and compared the options for making saved meeting content easier to read. The next step is to test the updated experience before deciding whether further changes are needed."
+            }.joined(separator: "\n\n") + "\n\nEnd of detailed summary."
             meetings[0].personalNotes = ""
             meetings[0].actionItems = []
             meetings[0].transcript = (0..<40).map { index in

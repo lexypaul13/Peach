@@ -10,13 +10,33 @@ struct InteractiveHomeScreen: View {
     let move: (UUID, UUID) -> Void
     var openSettings: () -> Void = { }
     var openRecentlyDeleted: () -> Void = { }
+    var openFolders: () -> Void = { }
+    var openSearch: () -> Void = { }
+    var activeRecording: RecordingViewModel? = nil
+    var openRecording: () -> Void = { }
+    var needsAISetup = false
+    var openAISetup: () -> Void = {}
 
     private var pinnedMeetings: [Meeting] { meetings.filter(\.isPinned) }
+    private var recentMeetings: [Meeting] { meetings.filter { !$0.isPinned } }
 
     var body: some View {
         List {
             homeHeader
                 .interactiveRow(background: MeetingPalette.beige)
+            if needsAISetup {
+                Button(action: openAISetup) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Finish AI setup", systemImage: "arrow.down.circle")
+                            .font(.meetingDisplay(20, relativeTo: .title3)).fontWeight(.medium)
+                        Text("Prepare transcripts, summaries, and Ask Peach on this device.").font(.callout)
+                    }.padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).interactiveRow(background: MeetingPalette.beige)
+            }
+            if let recording = activeRecording {
+                RecordingDraftRow(session: recording, open: openRecording)
+                    .interactiveRow(background: MeetingPalette.beige)
+            }
             normalHome
         }
         .listStyle(.plain)
@@ -28,37 +48,42 @@ struct InteractiveHomeScreen: View {
 
     private var homeHeader: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 10) {
+                GlassIconButton(title: "Folders", systemImage: "folder", action: openFolders)
+                Spacer(minLength: 8)
+                GlassIconButton(title: "Search", systemImage: "magnifyingglass", action: openSearch)
+                GlassIconButton(title: "Settings", systemImage: "gearshape", action: openSettings)
+            }
+            VStack(alignment: .leading, spacing: 5) {
                 Text("LOCAL RECORDINGS & NOTES").font(.meetingLabel()).tracking(1.5)
                 Text("Your meetings")
                     .font(.meetingDisplay(45)).fontWeight(.medium).tracking(-1.5)
-                }
-                Spacer(minLength: 8)
-                GlassIconButton(title: "Settings", systemImage: "gearshape", size: 44, action: openSettings)
             }
-
         }
     }
 
     @ViewBuilder
     private var normalHome: some View {
         if meetings.isEmpty {
+            if activeRecording == nil {
             VStack(alignment: .leading, spacing: 16) {
                 RuleSectionHeader(index: "01", title: "No meetings yet")
                 Text("Start a recording below. Your audio and notes will be saved on this device.")
                     .font(.meetingDisplay(25, relativeTo: .title2))
             }
             .interactiveRow(background: MeetingPalette.beige)
+            }
         } else {
             if !pinnedMeetings.isEmpty {
-                RuleSectionHeader(index: "01", title: "Pinned", detail: "\(pinnedMeetings.count) NOTES")
+                RuleSectionHeader(index: "01", title: "Pinned", detail: "\(pinnedMeetings.count) \(pinnedMeetings.count == 1 ? "NOTE" : "NOTES")")
                     .interactiveRow(background: MeetingPalette.beige)
                 ForEach(pinnedMeetings) { meetingRow($0, background: MeetingPalette.beige) }
             }
-            RuleSectionHeader(index: pinnedMeetings.isEmpty ? "01" : "02", title: "Recent meetings", detail: "\(meetings.count) SAVED")
-                .interactiveRow(background: MeetingPalette.beige)
-            ForEach(meetings) { meetingRow($0, background: MeetingPalette.beige) }
+            if !recentMeetings.isEmpty {
+                RuleSectionHeader(index: pinnedMeetings.isEmpty ? "01" : "02", title: "Recent meetings", detail: "\(recentMeetings.count) SAVED")
+                    .interactiveRow(background: MeetingPalette.beige)
+                ForEach(recentMeetings) { meetingRow($0, background: MeetingPalette.beige) }
+            }
         }
 
         Button(action: openRecentlyDeleted) {

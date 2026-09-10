@@ -31,9 +31,12 @@ import Observation
                 Task { @MainActor [weak self] in self?.pause() }
             })
             #if os(iOS) || os(visionOS)
-            observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in
+            observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: .main) { [weak self] notification in
+                let context = notification.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
+                guard context?.source != .app else { return }
                 Task { @MainActor [weak self] in self?.pause() }
             })
+            // Playback stays paused until the user taps Play, even if resumption is recommended.
             observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] notification in
                 let removed = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
                 if removed { Task { @MainActor [weak self] in self?.pause() } }

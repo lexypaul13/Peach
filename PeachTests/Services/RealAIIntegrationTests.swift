@@ -8,6 +8,18 @@ import Testing
 // Uses synthesized speech, never microphone input or a user's recordings.
 @Suite(.serialized)
 @MainActor struct RealAIIntegrationTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PEACH_VERIFY_INSTALLED_AI"] == "1"), .timeLimit(.minutes(2)))
+    func installedSetupReadinessWithoutDownloading() async throws {
+        let files = try LocalFileStore.live()
+        let installer = try AIModelInstaller(root: files.root)
+        await installer.check()
+        #expect(installer.unavailableReason == nil)
+        #expect(installer.error == nil)
+        #expect(installer.canContinue)
+        #expect(installer.ready == ["speech", "speakers", "qwen"])
+        print("Verified local setup: \(installer.totalBytes) model bytes; English speech installed; no downloads requested.")
+    }
+
     #if PEACH_AI_SMOKE
     @Test(.timeLimit(.minutes(5))) func realModelHandlesDifferentTranscriptShapes() async throws {
         let files = try LocalFileStore.live()

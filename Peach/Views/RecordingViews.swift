@@ -9,7 +9,7 @@ struct MockActiveRecordingPill: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             Button(action: open) {
                 HStack(spacing: 12) {
-                    RecordingActivitySymbol(isPaused: session.isPaused)
+                    RecordingActivitySymbol(isPaused: session.isPaused, meter: session.meter)
                         .font(.body.bold())
                         .frame(width: 42, height: 42)
                         .background(MeetingPalette.brown, in: Circle())
@@ -51,7 +51,6 @@ struct MockActiveRecordingPill: View {
 struct InteractiveRecordingScreen: View {
     @Bindable var session: RecordingViewModel
     @State private var showAttachments = false
-    @State private var confirmFinish = false
     @State private var confirmDiscard = false
 
     let minimize: () -> Void
@@ -60,13 +59,11 @@ struct InteractiveRecordingScreen: View {
     var importFile: (URL) async -> String? = { _ in "Unavailable in preview." }
 
     var body: some View {
-        ZStack {
-            MeetingPalette.black.ignoresSafeArea()
-
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
                 RecordingTopBar(
                     minimize: minimize,
-                    addAttachment: { showAttachments = true }
+                    addAttachment: { showAttachments = true },
+                    discard: { confirmDiscard = true }
                 )
                 .padding(.horizontal, 18)
                 .padding(.top, 16)
@@ -74,18 +71,15 @@ struct InteractiveRecordingScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         TextField("Untitled meeting", text: $session.title, axis: .vertical)
-                            .font(.meetingDisplay(48, relativeTo: .largeTitle))
+                            .font(.meetingDisplay(32, relativeTo: .largeTitle))
                             .fontWeight(.medium)
-                            .tracking(-1.7)
+                            .tracking(-0.8)
                             .lineLimit(1...3)
                             .textInputAutocapitalization(.sentences)
                             .submitLabel(.next)
                             .accessibilityLabel("Meeting title")
 
-                        RecordingMetadataRow(
-                            startedAt: session.startedAt,
-                            attachmentCount: session.attachments.count
-                        )
+                        RecordingMetadataRow(startedAt: session.startedAt)
 
                         if session.attachments.isEmpty == false {
                             ScrollView(.horizontal) {
@@ -102,41 +96,36 @@ struct InteractiveRecordingScreen: View {
                             .accessibilityLabel("Selected attachments")
                         }
 
-                        if session.elapsed() >= 3300 {
-                        Text("One-hour limit: this recording will stop and save at 60 minutes.").foregroundStyle(MeetingPalette.darkBrown)
-                    }
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         if session.elapsed(at: context.date) >= 3300 {
                             Text("One-hour limit: recording stops and saves at 60 minutes.")
-                                .font(.callout).foregroundStyle(MeetingPalette.white)
+                                .font(.callout).foregroundStyle(MeetingPalette.darkBrown)
                         }
                     }
                     if let error = session.errorMessage {
                             Text(error).foregroundStyle(MeetingPalette.darkBrown)
-                            Button("Retry save") { session.checkpoint() }
+                            if session.needsSaveRetry {
+                                Button("Retry save", systemImage: "arrow.clockwise") { session.checkpoint() }
+                            } else {
+                                Button("Resume recording", systemImage: "mic") { session.resume() }
+                                    .disabled(session.isStarting)
+                            }
                         }
                         RecordingNotesEditor(text: $session.notes)
-                        Button("Discard recording", role: .destructive) { confirmDiscard = true }
-                            .padding(.top, 16)
                     }
                     .padding(.horizontal, 22)
                     .padding(.top, 30)
                     .padding(.bottom, 32)
                 }
                 .scrollDismissesKeyboard(.interactively)
-            }
-            .background(MeetingPalette.beige)
-            .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
-            .ignoresSafeArea(edges: .bottom)
         }
+        .background(MeetingPalette.beige.ignoresSafeArea())
         .foregroundStyle(MeetingPalette.black)
         .tint(MeetingPalette.black)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             MockRecordingControlBar(
                 session: session,
-                requestFinish: { confirmFinish = true }
+                requestFinish: { finish(session) }
             )
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -148,16 +137,6 @@ struct InteractiveRecordingScreen: View {
                 .presentationDragIndicator(.visible)
                 .presentationCornerRadius(32)
                 .presentationBackground(MeetingPalette.beige)
-        }
-        .confirmationDialog(
-            "Finish this meeting?",
-            isPresented: $confirmFinish,
-            titleVisibility: .visible
-        ) {
-            Button("Save meeting") { finish(session) }
-            Button("Keep Recording", role: .cancel) { }
-        } message: {
-            Text("Your audio, notes, and attachments will be saved on this device.")
         }
         .confirmationDialog("Discard this recording and its notes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard recording", role: .destructive, action: discard)
@@ -171,25 +150,34 @@ struct InteractiveRecordingScreen: View {
 struct RecordingTopBar: View {
     let minimize: () -> Void
     let addAttachment: () -> Void
+    var discard: (() -> Void)? = nil
 
     var body: some View {
-        HStack {
+        HStack(spacing: 10) {
             GlassIconButton(
                 title: "Minimize recording",
-                systemImage: "chevron.backward",
+                systemImage: "chevron.down",
                 action: minimize
             )
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Button("Add attachment", systemImage: "paperclip", action: addAttachment)
-                .labelStyle(.iconOnly)
-                .font(.title3)
-                .frame(width: 50, height: 48)
-            .background(MeetingPalette.white.opacity(0.66), in: Capsule())
-            .overlay {
-                Capsule().stroke(MeetingPalette.black.opacity(0.16), lineWidth: 1)
+            HStack(spacing: 4) {
+                GlassIconButton(title: "Add attachment", systemImage: "paperclip", action: addAttachment)
+                if let discard {
+                    Menu {
+                        Button("Discard recording", systemImage: "trash", role: .destructive, action: discard)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.title3.weight(.semibold))
+                            .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel("Recording actions")
+                }
             }
+            .foregroundStyle(MeetingPalette.black)
         }
     }
 
@@ -197,7 +185,6 @@ struct RecordingTopBar: View {
 
 struct RecordingMetadataRow: View {
     let startedAt: Date
-    let attachmentCount: Int
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -218,11 +205,6 @@ struct RecordingMetadataRow: View {
         }
         .meetingMetadataCapsule()
 
-        Label(
-            attachmentCount == 1 ? "1 attachment" : "\(attachmentCount) attachments",
-            systemImage: "paperclip"
-        )
-        .meetingMetadataCapsule()
     }
 }
 
@@ -388,7 +370,7 @@ struct MockRecordingControlBar: View {
                 .foregroundStyle(MeetingPalette.white)
 
                 HStack(spacing: 10) {
-                    RecordingActivitySymbol(isPaused: session.isPaused)
+                    RecordingActivitySymbol(isPaused: session.isPaused, meter: session.meter)
                         .frame(width: 24, height: 24)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(session.isPaused ? "Recording paused" : "Recording")
@@ -602,7 +584,7 @@ struct MockProcessingPlaceholder: View {
 }
 
 #Preview("Recording Metadata", traits: .sizeThatFitsLayout) {
-    RecordingMetadataRow(startedAt: .now, attachmentCount: 2)
+    RecordingMetadataRow(startedAt: .now)
         .padding()
         .background(MeetingPalette.beige)
 }
@@ -656,18 +638,35 @@ struct MockProcessingPlaceholder: View {
         .background(MeetingPalette.beige)
 }
 
-/// A session activity cue, not an audio level meter.
+/// Bars show recent microphone levels; the surrounding label communicates session status.
 struct RecordingActivitySymbol: View {
     let isPaused: Bool
+    let meter: RecordingMeter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @State private var visible = false
+    @State private var observerID = UUID()
+    private var shouldSample: Bool { !isPaused && !reduceMotion && scenePhase == .active }
 
     var body: some View {
-        Image(systemName: isPaused ? "pause.fill" : "waveform")
-            .symbolEffect(.pulse, options: .repeating, isActive: visible && !isPaused && !reduceMotion && scenePhase == .active)
-            .accessibilityHidden(true)
-            .onAppear { visible = true }
-            .onDisappear { visible = false }
+        Group {
+            if isPaused {
+                Image(systemName: "pause.fill")
+            } else if reduceMotion {
+                Image(systemName: "waveform")
+            } else {
+                HStack(alignment: .center, spacing: 2) {
+                    ForEach(0..<5) { index in
+                        Capsule().frame(width: 2.5, height: 2 + 18 * meter.levels[index])
+                    }
+                }
+                .frame(width: 21, height: 20)
+                .animation(.linear(duration: 0.05), value: meter.levels)
+                .accessibilityIdentifier("recording-level-bars")
+            }
+        }
+        .accessibilityHidden(true)
+        .onAppear { meter.setVisible(observerID, shouldSample) }
+        .onChange(of: shouldSample) { meter.setVisible(observerID, shouldSample) }
+        .onDisappear { meter.setVisible(observerID, false) }
     }
 }

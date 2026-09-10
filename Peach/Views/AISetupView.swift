@@ -2,60 +2,57 @@ import SwiftUI
 
 struct AISetupView: View {
     @Bindable var installer: AIModelInstaller
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(installer.status).font(.meetingDisplay(20, relativeTo: .title3))
-            SectionNote("Models download during setup. Your recordings are processed on this device.")
-            assetRow(title: "English speech", detail: "MANAGED BY APPLE", ready: installer.ready.contains("speech"))
-            if let progress = installer.speechProgress {
-                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                    ProgressView(value: progress.fractionCompleted).tint(MeetingPalette.darkBrown)
-                }
+        VStack(alignment: .leading, spacing: 18) {
+            Text(ByteCountFormatter.string(fromByteCount: installer.totalBytes, countStyle: .file) + " + English speech assets")
+                .font(.meetingDisplay(20, relativeTo: .title3)).fontWeight(.medium)
+            Text("Internet is needed for setup. Apple manages the speech download; its size varies.")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                if installer.busy { ProgressView().tint(MeetingPalette.darkBrown) }
+                else { Image(systemName: installer.canContinue ? "checkmark.circle.fill" : installer.phase == .failed || installer.phase == .unavailable ? "exclamationmark.circle" : "arrow.down.circle") }
+                Text(installer.status).font(.headline)
+            }.accessibilityIdentifier("setup-status")
+            ForEach(["speech", "speakers", "qwen"], id: \.self) { id in
+                componentRow(id)
             }
-            ForEach(installer.manifests) { manifest in
-                VStack(alignment: .leading, spacing: 8) {
-                    assetRow(
-                        title: manifest.id == "qwen" ? "Meeting AI · Qwen 1.7B" : "Speaker detection",
-                        detail: ByteCountFormatter.string(fromByteCount: manifest.bytes, countStyle: .file),
-                        ready: installer.ready.contains(manifest.id)
-                    )
-                    if let progress = installer.progress[manifest.id], !installer.ready.contains(manifest.id) {
-                        ProgressView(value: progress).tint(MeetingPalette.darkBrown)
-                    }
-                }
-            }
-            Toggle("Allow cellular model downloads", isOn: $installer.allowCellular)
-                .font(.meetingDisplay(17, relativeTo: .body))
-                .tint(MeetingPalette.darkBrown)
-                .disabled(installer.busy)
-            SectionNote("This setting controls Peach’s downloads. Apple manages speech downloads separately.")
-            if installer.busy {
-                GlassLabeledIconButton(title: "Cancel setup", systemImage: "xmark") { installer.cancel() }
-            } else if !installer.allReady {
-                GlassLabeledIconButton(title: "Prepare offline AI", systemImage: "arrow.down.circle") { installer.install() }
+            if let reason = installer.unavailableReason {
+                Text(reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Toggle("Allow cellular downloads", isOn: $installer.allowCellular)
+                    .font(.meetingDisplay(17, relativeTo: .body)).disabled(installer.busy)
+                Text("Wi-Fi is preferred. This choice controls Peach’s downloads; Apple manages speech downloads separately.")
+                    .font(.caption).foregroundStyle(.secondary)
+
             }
             if let error = installer.error {
-                Text(error)
-                    .font(.meetingDisplay(15, relativeTo: .subheadline))
-                    .foregroundStyle(MeetingPalette.darkBrown)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(error).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("setup-error")
+            }
+            if installer.phase == .paused || installer.phase == .failed {
+                Text("Verified files are kept. An interrupted file may need to download again.").font(.caption)
+            }
+            if installer.unavailableReason == nil && !installer.canContinue {
+                Text("Keep Peach open while setup runs. You can pause and return later.").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task { await installer.check() }
+        .task { await installer.checkIfNeeded() }
     }
-
-    private func assetRow(title: String, detail: String, ready: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: ready ? "checkmark.circle.fill" : "circle")
-                .font(.footnote)
-                .foregroundStyle(ready ? MeetingPalette.darkBrown : Color.secondary)
-                .accessibilityHidden(true)
-            Text(title).font(.meetingDisplay(17, relativeTo: .body))
-            Spacer(minLength: 8)
-            Text(detail).font(.meetingLabel(11)).tracking(0.8).foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title), \(detail), \(ready ? "installed" : "not installed")")
+    private func componentRow(_ id: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: installer.ready.contains(id) ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(MeetingPalette.darkBrown)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AIModelInstaller.title(id)).font(.meetingDisplay(17, relativeTo: .body))
+                    Text(installer.ready.contains(id) ? "Verified and ready" : installer.component == id ? installer.status : "Not installed")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if let manifest = installer.manifests.first(where: { $0.id == id }) {
+                    Text(ByteCountFormatter.string(fromByteCount: manifest.bytes, countStyle: .file)).font(.caption)
+                }
+            }.accessibilityElement(children: .combine)
+        }.padding(.vertical, 6)
     }
 }

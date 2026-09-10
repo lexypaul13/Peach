@@ -10,9 +10,13 @@ final class RecordingViewModel: Identifiable {
     var notes: String { didSet { scheduleCheckpoint() } }
     private(set) var attachments: [MeetingAttachment]
     private(set) var accumulatedDuration: TimeInterval
-    private(set) var runningSince: Date?
+    private(set) var runningSince: Date? {
+        didSet { meter.setRecording(runningSince != nil) }
+    }
+    let meter: RecordingMeter
 
     private(set) var errorMessage: String?
+    private(set) var needsSaveRetry = false
     private(set) var isStarting = false
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored private var audio: LocalAudioRecorder?
@@ -35,6 +39,7 @@ final class RecordingViewModel: Identifiable {
         startedAt: Date? = nil,
         dateProvider: (any DateProviding)? = nil,
         audio: LocalAudioRecorder? = nil,
+        levelSampler: (any AudioLevelSampling)? = nil,
         saveDraft: ((RecordingDraft) throws -> Void)? = nil
     ) {
         let dateProvider = dateProvider ?? SystemDateProvider()
@@ -47,14 +52,17 @@ final class RecordingViewModel: Identifiable {
         self.accumulatedDuration = accumulatedDuration
         self.dateProvider = dateProvider
         self.audio = audio
+        meter = RecordingMeter(source: levelSampler ?? audio)
         self.saveDraft = saveDraft
         runningSince = startsPaused ? nil : currentDate
+        meter.setRecording(runningSince != nil)
         audio?.onInterruption = { [weak self] message in
             guard let self else { return }
             self.accumulatedDuration = self.audio?.duration ?? self.accumulatedDuration
             runningSince = nil
-            _ = checkpoint()
+            guard checkpoint(preserveError: true) else { return }
             errorMessage = message
+            needsSaveRetry = false
         }
         audio?.onLimitReached = { [weak self] in
             guard let self else { return }
@@ -106,6 +114,7 @@ final class RecordingViewModel: Identifiable {
                 defer { isStarting = false }
                 guard await LocalAudioRecorder.requestPermission() else {
                     errorMessage = LocalStorageError.microphoneDenied.localizedDescription
+                    needsSaveRetry = false
                     return
                 }
                 guard !Task.isCancelled else { return }
@@ -117,9 +126,11 @@ final class RecordingViewModel: Identifiable {
                     }
                     runningSince = dateProvider.now
                     errorMessage = nil
+                    needsSaveRetry = false
                 } catch {
                     runningSince = nil
                     errorMessage = error.localizedDescription
+                    needsSaveRetry = false
                     // Restore the draft reference if preparing a new segment failed.
                     _ = checkpoint(preserveError: true)
                 }
@@ -148,17 +159,23 @@ final class RecordingViewModel: Identifiable {
         checkpointTask?.cancel()
         do {
             try saveDraft?(draft)
-            if !preserveError { errorMessage = nil }
+            // Routine checkpoints must not dismiss an unresolved capture failure.
+            if !preserveError, needsSaveRetry {
+                errorMessage = nil
+                needsSaveRetry = false
+            }
             return true
         } catch {
             audio?.pause()
             runningSince = nil
             errorMessage = "Couldn’t save the recording draft. \(error.localizedDescription) Your input is still here; tap Retry save."
+            needsSaveRetry = true
             return false
         }
     }
     func close() {
         isClosed = true
+        meter.setRecording(false)
         startTask?.cancel()
         timerTask?.cancel()
         checkpointTask?.cancel()

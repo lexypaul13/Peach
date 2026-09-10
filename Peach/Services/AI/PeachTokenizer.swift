@@ -47,8 +47,48 @@ nonisolated struct HuggingFaceTokenizer: MLXLMCommon.Tokenizer {
 
 nonisolated struct HuggingFaceTokenizerLoader: TokenizerLoader {
     func load(from directory: URL) async throws -> any MLXLMCommon.Tokenizer {
-        let tokenizer = try await AutoTokenizer.from(modelFolder: directory)
-        return HuggingFaceTokenizer(tokenizer)
+        try await LocalTokenizerCache.shared.load(from: directory)
     }
 }
 
+/// Tokenizers contain vocabulary/template data, not model weights or conversation state.
+/// Peach installs models in immutable revision directories, so a directory identifies the
+/// exact tokenizer. Keep only the most recently used tokenizer; never consult the network.
+actor LocalTokenizerCache {
+    typealias Load = @Sendable (URL) async throws -> any MLXLMCommon.Tokenizer
+
+    static let shared = LocalTokenizerCache { directory in
+        HuggingFaceTokenizer(try await AutoTokenizer.from(modelFolder: directory))
+    }
+
+    private let loader: Load
+    private var cached: (directory: URL, tokenizer: any MLXLMCommon.Tokenizer)?
+    private var generation = 0
+
+    init(loader: @escaping Load) { self.loader = loader }
+
+    nonisolated static func directoryKey(_ directory: URL) -> URL {
+        let resolved = directory.standardizedFileURL.resolvingSymlinksInPath()
+        // URL equality distinguishes a trailing directory slash. Both spellings refer
+        // to the same installation, including when a path was built with an extra '.'.
+        return URL(filePath: resolved.path, directoryHint: .isDirectory)
+    }
+
+    func load(from directory: URL) async throws -> any MLXLMCommon.Tokenizer {
+        try Task.checkCancellation()
+        let key = Self.directoryKey(directory)
+        generation += 1
+        if let cached, cached.directory == key { return cached.tokenizer }
+        let requestGeneration = generation
+        let tokenizer = try await loader(key)
+        try Task.checkCancellation()
+        // An older suspended load must not evict a newer revision's tokenizer.
+        if generation == requestGeneration { cached = (key, tokenizer) }
+        return tokenizer
+    }
+
+    func removeAll() {
+        generation += 1
+        cached = nil
+    }
+}

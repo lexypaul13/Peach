@@ -55,10 +55,12 @@ nonisolated protocol MeetingChatService: Sendable {
     func respond(_ request: ChatRequest, emit: @escaping @Sendable (ChatEvent) async throws -> Void) async throws
     func release() async
     func updateLibrary(_ meetings: [Meeting]) async throws
+    func prepareLibrary(_ meetings: [Meeting]) async throws
 }
 
 extension MeetingChatService {
     nonisolated func updateLibrary(_ meetings: [Meeting]) async throws {}
+    nonisolated func prepareLibrary(_ meetings: [Meeting]) async throws {}
 }
 
 /// Only content used as evidence invalidates an answer; pinning and AI stage updates do not.

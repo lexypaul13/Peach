@@ -5,15 +5,52 @@ import Testing
 @MainActor
 struct AppRouterTests {
     @Test
-    func recordingRouteIsNotDuplicatedAndMinimizeReturnsHome() {
+    func compactRecordingWaitsForDismissalAndHidesOnReopening() {
+        let router = AppRouter()
+        router.showRecording()
+        #expect(router.canShowRecordingStrip == false)
+        router.dismissRecording()
+        #expect(router.canShowRecordingStrip == false)
+        router.recordingSheetDidDismiss()
+        #expect(router.canShowRecordingStrip)
+        router.showRecording()
+        #expect(router.canShowRecordingStrip == false)
+    }
+
+    @Test
+    func finishingExpandedRecordingKeepsTheSheetAndUnderlyingScreen() {
+        let router = AppRouter()
+        let meetingID = UUID()
+        router.showSearch()
+        router.showRecording()
+        router.finishRecording(meetingID: meetingID)
+        #expect(router.isRecordingPresented)
+        #expect(router.completedRecordingMeetingID == meetingID)
+        #expect(router.path == [.search])
+        #expect(router.canShowRecordingStrip == false)
+
+        router.dismissRecording()
+        // Keep content during the native sheet dismissal, then clear it for next time.
+        #expect(router.completedRecordingMeetingID == meetingID)
+        router.recordingSheetDidDismiss()
+        #expect(router.completedRecordingMeetingID == nil)
+        #expect(router.path == [.search])
+        router.showRecording()
+        #expect(router.completedRecordingMeetingID == nil)
+    }
+
+    @Test
+    func recordingPresentationDoesNotPushARoute() {
         let router = AppRouter()
 
         router.showRecording()
         router.showRecording()
-        #expect(router.path == [.record])
-
-        router.returnHome()
         #expect(router.path.isEmpty)
+        #expect(router.isRecordingPresented)
+
+        router.dismissRecording()
+        #expect(router.path.isEmpty)
+        #expect(!router.isRecordingPresented)
     }
 
     @Test
@@ -79,21 +116,21 @@ struct AppRouterTests {
     }
 
     @Test
-    func recordingFromAnotherTabUsesOneSharedRecordingDestination() {
+    func recordingPreservesTheUnderlyingDestination() {
         let router = AppRouter()
         let folderID = UUID()
-        router.selectedTab = .folders
         router.showFolder(id: folderID)
         router.showRecording()
-        router.selectedTab = .search
         router.showRecording()
 
-        #expect(router.selectedTab == .meetings)
-        #expect(router.path == [.record])
-        #expect(router.path(for: .folders) == [.folder(folderID)])
-        #expect(router.path(for: .search).isEmpty)
+        #expect(router.isRecordingPresented)
+        #expect(router.path == [.folder(folderID)])
+        router.dismissRecording()
+        #expect(!router.isRecordingPresented)
+        #expect(router.path == [.folder(folderID)])
+        router.showRecording()
         router.returnHome()
-        #expect(router.selectedTab == .meetings)
+        #expect(!router.isRecordingPresented)
         #expect(router.path.isEmpty)
     }
 
@@ -102,16 +139,19 @@ struct AppRouterTests {
         let router = AppRouter()
         let folderID = UUID()
         let meetingID = UUID()
+        // Folders open as a pushed route on the single stack now that the drawer
+        // replaced the Folders tab, so returning from a meeting lands back on
+        // folder detail rather than at a separate tab root.
         router.showFolder(id: folderID)
-        #expect(router.navigationPath(for: .folders).isEmpty)
-
-        router.showMeeting(id: meetingID)
-        #expect(router.navigationPath(for: .folders) == [.meeting(meetingID)])
-        router.setNavigationPath([], for: .folders)
         #expect(router.path == [.folder(folderID)])
 
-        router.setPath([], for: .folders)
+        router.showMeeting(id: meetingID)
+        #expect(router.path == [.folder(folderID), .meeting(meetingID)])
+
+        router.goBack()
+        #expect(router.path == [.folder(folderID)])
+
+        router.goBack()
         #expect(router.path.isEmpty)
-        #expect(router.navigationPath(for: .folders).isEmpty)
     }
 }

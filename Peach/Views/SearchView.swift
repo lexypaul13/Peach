@@ -50,7 +50,7 @@ struct InteractiveStandaloneSearchScreen: View {
                 )
                     .font(.meetingDisplay(17, relativeTo: .body))
                 if !viewModel.query.isEmpty {
-                    GlassIconButton(title: "Clear", systemImage: "xmark", size: 44, action: viewModel.clear)
+                    GlassIconButton(title: "Clear", systemImage: "xmark", action: viewModel.clear)
                 }
             }
             .padding(.horizontal, 18)

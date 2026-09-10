@@ -8,7 +8,6 @@ enum PeachAppTab: Hashable {
 }
 
 enum PeachAppRoute: Hashable {
-    case record
     case settings
     case recentlyDeleted
     case search
@@ -71,6 +70,13 @@ final class AppRouter: NavigationRouting {
         }
     }
 
+    private(set) var isRecordingPresented = false
+    private(set) var isRecordingDismissing = false
+    private(set) var completedRecordingMeetingID: UUID?
+
+    /// Reveal the compact controls only after the sheet finishes closing.
+    var canShowRecordingStrip: Bool { !isRecordingPresented && !isRecordingDismissing }
+
     private(set) var overlay: AppOverlay?
 
     var isFolderDrawerPresented: Bool { overlay == .folderDrawer }
@@ -81,13 +87,37 @@ final class AppRouter: NavigationRouting {
     var isAssistantPresented: Bool { assistantEntryMode != nil }
 
     func showRecording() {
-        selectedTab = .meetings
-        guard path.last != .record else { return }
-        path.append(.record)
+        overlay = nil
+        completedRecordingMeetingID = nil
+        isRecordingDismissing = false
+        isRecordingPresented = true
+    }
+
+    func dismissRecording() {
+        guard isRecordingPresented else { return }
+        isRecordingDismissing = true
+        isRecordingPresented = false
+    }
+
+    func recordingSheetDidDismiss() {
+        guard !isRecordingPresented else { return }
+        isRecordingDismissing = false
+        completedRecordingMeetingID = nil
+    }
+
+    func finishRecording(meetingID: UUID) {
+        if isRecordingPresented {
+            // Keep the same sheet on screen as capture becomes saved meeting processing.
+            completedRecordingMeetingID = meetingID
+        } else {
+            // The recorder can also finish at its time limit while minimized.
+            showMeeting(id: meetingID, replacingPath: true)
+        }
     }
 
     func showSearch() {
-        selectedTab = .search
+        guard path.last != .search else { return }
+        path.append(.search)
     }
 
     func showMeeting(id: UUID, replacingPath: Bool = false) {
@@ -101,7 +131,6 @@ final class AppRouter: NavigationRouting {
     }
 
     func showFolder(id: UUID, replacingPath: Bool = false) {
-        selectedTab = .folders
         let route = PeachAppRoute.folder(id)
         guard path.last != route else { return }
         if isFolderDrawerPresented { overlay = nil }
@@ -118,6 +147,7 @@ final class AppRouter: NavigationRouting {
     }
 
     func returnHome() {
+        dismissRecording()
         path = []
         selectedTab = .meetings
         path = []
@@ -125,7 +155,7 @@ final class AppRouter: NavigationRouting {
     }
 
     func presentFolderDrawer() {
-        selectedTab = .folders
+        overlay = .folderDrawer
     }
 
     func dismissFolderDrawer() {

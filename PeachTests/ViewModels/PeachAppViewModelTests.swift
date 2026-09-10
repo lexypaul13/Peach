@@ -14,7 +14,8 @@ struct PeachAppViewModelTests {
         viewModel.openRecording()
 
         #expect(viewModel.activeRecording?.id == firstID)
-        #expect(viewModel.router.path == [.record])
+        #expect(viewModel.router.path.isEmpty)
+        #expect(viewModel.router.isRecordingPresented)
     }
 
     @Test
@@ -37,6 +38,26 @@ struct PeachAppViewModelTests {
         #expect(completedMeeting.personalNotes == "Decisions and next steps")
         #expect(completedMeeting.title == "Product direction working session")
         #expect(viewModel.processingPhases[meeting.id] == .complete)
+        #expect(viewModel.router.path.isEmpty)
+        #expect(viewModel.router.isRecordingPresented)
+        #expect(viewModel.router.completedRecordingMeetingID == meeting.id)
+        viewModel.finishRecording(recording)
+        #expect(viewModel.meetings.count == 2)
+    }
+
+    @Test
+    func finishingAMinimizedRecordingOpensItsSavedMeeting() throws {
+        let viewModel = makeViewModel()
+        viewModel.openRecording()
+        let recording = try #require(viewModel.activeRecording)
+        viewModel.minimizeRecording()
+        viewModel.router.recordingSheetDidDismiss()
+
+        viewModel.finishRecording(recording)
+
+        let meeting = try #require(viewModel.meetings.first)
+        #expect(viewModel.activeRecording == nil)
+        #expect(viewModel.router.isRecordingPresented == false)
         #expect(viewModel.router.path == [.meeting(meeting.id)])
     }
 

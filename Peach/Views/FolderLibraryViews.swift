@@ -61,8 +61,7 @@ struct InteractiveFolderDetailScreen: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(MeetingPalette.beige)
-        .navigationTitle(folder.name)
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
